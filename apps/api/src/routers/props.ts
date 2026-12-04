@@ -2,6 +2,7 @@ import { z } from "zod"
 import { propCreateSchema, propUpdateSchema } from "@frame/validators"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
 import { assertInProject } from "./structure.js"
+import { assertAllInProject, uniqueIds } from "../lib/projectScope.js"
 
 export const propsRouter = router({
   list: projectProcedure.query(async ({ ctx, input }) => {
@@ -19,14 +20,16 @@ export const propsRouter = router({
   create: requirePermission("canEditProps")
     .input(propCreateSchema)
     .mutation(async ({ ctx, input }) => {
-      const { projectId, sceneIds, description, notes, ...rest } = input
+      const { projectId, sceneIds: rawSceneIds, description, notes, ...rest } = input
+      const sceneIds = uniqueIds(rawSceneIds)
+      await assertAllInProject(ctx.prisma, "scene", sceneIds, projectId)
       return ctx.prisma.prop.create({
         data: {
           projectId,
           ...rest,
           description: description as never,
           notes: notes as never,
-          sceneProps: sceneIds?.length
+          sceneProps: sceneIds.length
             ? { create: sceneIds.map((sceneId) => ({ sceneId })) }
             : undefined,
         },
@@ -38,19 +41,23 @@ export const propsRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.prop, input.propId, input.projectId, "prop")
       const { description, notes, ...rest } = input.data
-      const prop = await ctx.prisma.prop.update({
-        where: { id: input.propId },
-        data: { ...rest, description: description as never, notes: notes as never },
-      })
-      if (input.sceneIds) {
-        await ctx.prisma.sceneProp.deleteMany({ where: { propId: input.propId } })
-        if (input.sceneIds.length) {
-          await ctx.prisma.sceneProp.createMany({
-            data: input.sceneIds.map((sceneId) => ({ sceneId, propId: input.propId })),
-          })
+      const sceneIds = input.sceneIds ? uniqueIds(input.sceneIds) : undefined
+      await assertAllInProject(ctx.prisma, "scene", sceneIds, input.projectId)
+      return ctx.prisma.$transaction(async (tx) => {
+        const prop = await tx.prop.update({
+          where: { id: input.propId },
+          data: { ...rest, description: description as never, notes: notes as never },
+        })
+        if (sceneIds) {
+          await tx.sceneProp.deleteMany({ where: { propId: input.propId } })
+          if (sceneIds.length) {
+            await tx.sceneProp.createMany({
+              data: sceneIds.map((sceneId) => ({ sceneId, propId: input.propId })),
+            })
+          }
         }
-      }
-      return prop
+        return prop
+      })
     }),
 
   delete: requirePermission("canEditProps")

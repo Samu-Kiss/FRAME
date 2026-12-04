@@ -21,6 +21,12 @@ describe("PLAN_LIMITS", () => {
     expect(PLAN_LIMITS.TEAM.granularPermissions).toBe(true)
   })
 
+  it("AI breakdown is a Pro/Team feature", () => {
+    expect(PLAN_LIMITS.FREE.aiBreakdown).toBe(false)
+    expect(PLAN_LIMITS.PRO.aiBreakdown).toBe(true)
+    expect(PLAN_LIMITS.TEAM.aiBreakdown).toBe(true)
+  })
+
   it("every tier defines exportsPerDay (resolution #6)", () => {
     for (const plan of Object.values(PLAN_LIMITS)) {
       expect(plan.exportsPerDay).toBeGreaterThan(0)

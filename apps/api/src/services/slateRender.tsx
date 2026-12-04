@@ -6,6 +6,7 @@ import { Document, Page, Text, View } from "@react-pdf/renderer"
 import { renderToBuffer } from "@react-pdf/renderer"
 import type { ResolvedSlateField } from "./slate.js"
 import type { ExportFile } from "./pdfExport.js"
+import { DomainError } from "./errors.js"
 
 const SMPTE = ["#F0F0F0", "#EFC000", "#00D4DE", "#00C853", "#CC00AA", "#FF3530", "#2860FF"]
 
@@ -24,7 +25,11 @@ const CHROME_CANDIDATES = [
 export async function renderSlatePNG(fields: ResolvedSlateField[], shotNumber: string): Promise<ExportFile> {
   const executablePath = CHROME_CANDIDATES.find((p) => existsSync(p))
   if (!executablePath) {
-    throw new Error("PNG_RENDERER_UNAVAILABLE: set CHROME_PATH to a Chrome/Chromium binary")
+    // Permanent: a missing binary will not appear on retry.
+    throw new DomainError("PNG_RENDERER_UNAVAILABLE", {
+      permanent: true,
+      detail: "set CHROME_PATH to a Chrome/Chromium binary",
+    })
   }
   const workerPath = join(dirname(fileURLToPath(import.meta.url)), "slatePngWorker.ts")
 
@@ -40,7 +45,8 @@ export async function renderSlatePNG(fields: ResolvedSlateField[], shotNumber: s
     child.on("error", reject)
     child.on("close", (code) => {
       if (code === 0 && out.length) resolve(Buffer.concat(out))
-      else reject(new Error(`SLATE_PNG_FAILED: ${Buffer.concat(err).toString("utf-8").slice(0, 300) || `exit ${code}`}`))
+      // Transient (Chrome crash / timeout) — retryable.
+      else reject(new DomainError("SLATE_PNG_FAILED", { detail: Buffer.concat(err).toString("utf-8").slice(0, 300) || `exit ${code}` }))
     })
     child.stdin.write(JSON.stringify({ fields, executablePath }))
     child.stdin.end()

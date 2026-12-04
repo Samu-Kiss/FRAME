@@ -15,12 +15,12 @@ const propFields = z.object({
 
 export const propCreateSchema = z.object({
   projectId: z.string(),
-  sceneIds: z.array(z.string()).optional(),
+  sceneIds: z.array(z.string()).max(500).optional(),
 }).merge(propFields)
 
 export const propUpdateSchema = z.object({
   projectId: z.string(),
   propId: z.string(),
   data: propFields.partial(),
-  sceneIds: z.array(z.string()).optional(),
+  sceneIds: z.array(z.string()).max(500).optional(),
 })

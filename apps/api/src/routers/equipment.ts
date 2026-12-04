@@ -2,6 +2,7 @@ import { z } from "zod"
 import { equipmentCreateSchema, equipmentUpdateSchema } from "@frame/validators"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
 import { assertInProject } from "./structure.js"
+import { assertAllInProject, uniqueIds } from "../lib/projectScope.js"
 
 // Equipment lives under the camera department's responsibility —
 // gated by canEditCameraData (the PermissionSet has no equipment flag).
@@ -20,13 +21,15 @@ export const equipmentRouter = router({
   create: requirePermission("canEditCameraData")
     .input(equipmentCreateSchema)
     .mutation(async ({ ctx, input }) => {
-      const { projectId, assignedCrewIds, availableDates, ...rest } = input
+      const { projectId, assignedCrewIds: rawCrewIds, availableDates, ...rest } = input
+      const assignedCrewIds = uniqueIds(rawCrewIds)
+      await assertAllInProject(ctx.prisma, "crew", assignedCrewIds, projectId)
       return ctx.prisma.equipment.create({
         data: {
           projectId,
           ...rest,
           availableDates: availableDates as never,
-          assignedTo: assignedCrewIds?.length
+          assignedTo: assignedCrewIds.length
             ? { create: assignedCrewIds.map((crewId) => ({ crewId })) }
             : undefined,
         },
@@ -38,19 +41,23 @@ export const equipmentRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.equipment, input.equipmentId, input.projectId, "equipment")
       const { availableDates, ...rest } = input.data
-      const equipment = await ctx.prisma.equipment.update({
-        where: { id: input.equipmentId },
-        data: { ...rest, availableDates: availableDates as never },
-      })
-      if (input.assignedCrewIds) {
-        await ctx.prisma.personEquipment.deleteMany({ where: { equipmentId: input.equipmentId } })
-        if (input.assignedCrewIds.length) {
-          await ctx.prisma.personEquipment.createMany({
-            data: input.assignedCrewIds.map((crewId) => ({ crewId, equipmentId: input.equipmentId })),
-          })
+      const crewIds = input.assignedCrewIds ? uniqueIds(input.assignedCrewIds) : undefined
+      await assertAllInProject(ctx.prisma, "crew", crewIds, input.projectId)
+      return ctx.prisma.$transaction(async (tx) => {
+        const equipment = await tx.equipment.update({
+          where: { id: input.equipmentId },
+          data: { ...rest, availableDates: availableDates as never },
+        })
+        if (crewIds) {
+          await tx.personEquipment.deleteMany({ where: { equipmentId: input.equipmentId } })
+          if (crewIds.length) {
+            await tx.personEquipment.createMany({
+              data: crewIds.map((crewId) => ({ crewId, equipmentId: input.equipmentId })),
+            })
+          }
         }
-      }
-      return equipment
+        return equipment
+      })
     }),
 
   delete: requirePermission("canEditCameraData")

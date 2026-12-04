@@ -5,7 +5,11 @@ import { ImagePlus, Palette, StickyNote, Link2, Trash2, LayoutGrid, Move } from 
 import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { getAccessToken } from "@/lib/supabase"
 import { parseApiError } from "@/lib/errors"
-import { Button, ErrorNote, Select, Spinner } from "@/components/ui"
+import { apiUrl, safeHttpUrl } from "@/lib/apiUrl"
+import {
+  Button, ErrorNote, Field, IconButton, Input, Modal, QueryState, Select, Textarea, revealOnHover, useConfirm,
+} from "@/components/ui"
+import { useI18n } from "@/lib/i18n"
 import { SMPTE } from "@/lib/theme"
 
 type Board = RouterOutputs["moodboard"]["get"]
@@ -13,6 +17,7 @@ type Item = Board["items"][number]
 
 export default function MoodboardPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
+  const { t } = useI18n()
   const [sceneId, setSceneId] = useState("")
   const tree = trpc.structure.tree.useQuery({ projectId })
   const board = trpc.moodboard.get.useQuery({ projectId, sceneId: sceneId || undefined })
@@ -23,18 +28,18 @@ export default function MoodboardPage({ params }: { params: Promise<{ id: string
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">Moodboard</h1>
-          <Select value={sceneId} onChange={(e) => setSceneId(e.target.value)} className="!w-56">
-            <option value="">Project board</option>
+          <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">{t("nav.moodboard")}</h1>
+          <Select aria-label={t("moodboard.board")} value={sceneId} onChange={(e) => setSceneId(e.target.value)} className="!w-56">
+            <option value="">{t("moodboard.projectBoard")}</option>
             {scenes.map((s) => (
-              <option key={s.id} value={s.id}>SC {s.number} — {s.title}</option>
+              <option key={s.id} value={s.id}>{t("common.sceneShort")} {s.number} — {s.title}</option>
             ))}
           </Select>
         </div>
       </div>
       <ErrorNote message={error} />
-      {board.isLoading || !board.data ? (
-        <Spinner />
+      {!board.data ? (
+        <QueryState query={board} />
       ) : (
         <BoardView key={board.data.id} projectId={projectId} board={board.data} onError={setError} />
       )}
@@ -44,6 +49,8 @@ export default function MoodboardPage({ params }: { params: Promise<{ id: string
 
 function BoardView({ projectId, board, onError }: { projectId: string; board: Board; onError: (m: string | null) => void }) {
   const utils = trpc.useUtils()
+  const { t } = useI18n()
+  const confirm = useConfirm()
   const invalidate = () => utils.moodboard.get.invalidate()
   const handleError = (e: unknown) => onError(parseApiError(e))
   const addItem = trpc.moodboard.addItem.useMutation({ onSuccess: invalidate, onError: handleError })
@@ -56,6 +63,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
   const canvasRef = useRef<HTMLDivElement>(null)
   // local drag positions so dragging is smooth without waiting on the server
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
+  const [adding, setAdding] = useState<AddKind | null>(null)
 
   async function uploadImage(file: File) {
     setUploading(true)
@@ -66,7 +74,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
       form.append("projectId", projectId)
       form.append("scope", "moodboard")
       form.append("file", file)
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001"}/upload`, {
+      const res = await fetch(apiUrl("/upload"), {
         method: "POST",
         headers: token ? { authorization: `Bearer ${token}` } : {},
         body: form,
@@ -107,6 +115,12 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
     window.addEventListener("pointerup", onUp)
   }
 
+  async function removeItem(itemId: string) {
+    if (await confirm({ title: t("moodboard.confirmDelete"), message: t("confirm.irreversible"), confirmLabel: t("common.remove") })) {
+      deleteItem.mutate({ projectId, itemId })
+    }
+  }
+
   const freeform = board.layout === "freeform"
   const canvasHeight = freeform
     ? Math.max(560, ...board.items.map((i) => (positions[i.id]?.y ?? i.posY) + i.height + 60))
@@ -116,7 +130,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Button variant="ghost" disabled={uploading} onClick={() => fileInput.current?.click()}>
-          <span className="flex items-center gap-1.5"><ImagePlus size={12} /> {uploading ? "Uploading…" : "Image"}</span>
+          <span className="flex items-center gap-1.5"><ImagePlus size={12} aria-hidden="true" /> {uploading ? t("moodboard.uploading") : t("moodboard.addImage")}</span>
         </Button>
         <input
           ref={fileInput}
@@ -125,56 +139,46 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
           className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadImage(f); e.target.value = "" }}
         />
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const color = prompt("Hex color (e.g. #EFC000):", "#EFC000")
-            if (color && /^#[0-9a-fA-F]{6}$/.test(color)) {
-              addItem.mutate({ projectId, boardId: board.id, type: "COLOR_SWATCH", color })
-            }
-          }}
-        >
-          <span className="flex items-center gap-1.5"><Palette size={12} /> Swatch</span>
+        <Button variant="ghost" onClick={() => setAdding("swatch")}>
+          <span className="flex items-center gap-1.5"><Palette size={12} aria-hidden="true" /> {t("moodboard.addSwatch")}</span>
         </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const text = prompt("Note:")
-            if (text) addItem.mutate({ projectId, boardId: board.id, type: "TEXT_NOTE", content: text })
-          }}
-        >
-          <span className="flex items-center gap-1.5"><StickyNote size={12} /> Note</span>
+        <Button variant="ghost" onClick={() => setAdding("note")}>
+          <span className="flex items-center gap-1.5"><StickyNote size={12} aria-hidden="true" /> {t("moodboard.addNote")}</span>
         </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const url = prompt("Reference URL (Instagram, Pinterest, Vimeo…):")
-            if (url) addItem.mutate({ projectId, boardId: board.id, type: "URL_EMBED", content: url })
-          }}
-        >
-          <span className="flex items-center gap-1.5"><Link2 size={12} /> URL</span>
+        <Button variant="ghost" onClick={() => setAdding("url")}>
+          <span className="flex items-center gap-1.5"><Link2 size={12} aria-hidden="true" /> {t("moodboard.addLink")}</span>
         </Button>
 
-        <div className="ml-auto flex overflow-hidden rounded-[3px] border border-border">
+        <div role="group" aria-label={t("moodboard.layout")} className="ml-auto flex overflow-hidden rounded-[3px] border border-border">
           <button
             className={`flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${freeform ? "bg-surface text-text" : "text-muted"}`}
+            aria-pressed={freeform}
             onClick={() => setLayout.mutate({ projectId, boardId: board.id, layout: "freeform" })}
           >
-            <Move size={11} /> Freeform
+            <Move size={11} aria-hidden="true" /> {t("moodboard.freeform")}
           </button>
           <button
             className={`flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] ${!freeform ? "bg-surface text-text" : "text-muted"}`}
+            aria-pressed={!freeform}
             onClick={() => setLayout.mutate({ projectId, boardId: board.id, layout: "grid" })}
           >
-            <LayoutGrid size={11} /> Grid
+            <LayoutGrid size={11} aria-hidden="true" /> {t("moodboard.grid")}
           </button>
         </div>
       </div>
 
       {board.items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-border py-24 text-center">
-          <p className="font-display text-sm font-semibold text-muted">Pin your first reference</p>
-          <p className="mt-1 text-xs text-faint">Images, color swatches, notes and URLs — drag them freely.</p>
+        <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-border px-4 py-24 text-center">
+          <p className="font-display text-sm font-semibold text-muted">{t("moodboard.empty")}</p>
+          <p className="mt-1 text-xs text-muted">{t("moodboard.emptyHint")}</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button disabled={uploading} onClick={() => fileInput.current?.click()}>
+              <span className="flex items-center gap-1.5"><ImagePlus size={12} aria-hidden="true" /> {t("moodboard.addImage")}</span>
+            </Button>
+            <Button variant="ghost" onClick={() => setAdding("note")}>
+              <span className="flex items-center gap-1.5"><StickyNote size={12} aria-hidden="true" /> {t("moodboard.addNote")}</span>
+            </Button>
+          </div>
         </div>
       ) : freeform ? (
         <div
@@ -191,7 +195,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
                 style={{ left: pos.x, top: pos.y, width: item.width }}
                 onPointerDown={(e) => startDrag(e, item)}
               >
-                <ItemCard item={item} onDelete={() => deleteItem.mutate({ projectId, itemId: item.id })} />
+                <ItemCard item={item} onDelete={() => removeItem(item.id)} />
               </div>
             )
           })}
@@ -200,30 +204,145 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
           {board.items.map((item) => (
             <div key={item.id} className="group">
-              <ItemCard item={item} fill onDelete={() => deleteItem.mutate({ projectId, itemId: item.id })} />
+              <ItemCard item={item} fill onDelete={() => removeItem(item.id)} />
             </div>
           ))}
         </div>
       )}
+
+      <AddItemModal
+        kind={adding}
+        onClose={() => setAdding(null)}
+        pending={addItem.isPending}
+        onSubmit={(input) =>
+          addItem.mutate(
+            { projectId, boardId: board.id, ...input },
+            { onSuccess: () => setAdding(null) },
+          )
+        }
+      />
     </div>
   )
 }
 
+type AddKind = "swatch" | "note" | "url"
+type AddInput =
+  | { type: "COLOR_SWATCH"; color: string; caption?: string }
+  | { type: "TEXT_NOTE"; content: string }
+  | { type: "URL_EMBED"; content: string; caption?: string }
+
+/** Form for swatches, notes and reference links (replaces window.prompt). */
+function AddItemModal({
+  kind, onClose, onSubmit, pending,
+}: {
+  kind: AddKind | null
+  onClose: () => void
+  onSubmit: (input: AddInput) => void
+  pending: boolean
+}) {
+  const { t } = useI18n()
+  const [color, setColor] = useState("#EFC000")
+  const [text, setText] = useState("")
+  const [caption, setCaption] = useState("")
+  const [invalid, setInvalid] = useState<string | null>(null)
+  const [lastKind, setLastKind] = useState<AddKind | null>(null)
+  if (kind !== lastKind) {
+    // fresh form each time it opens
+    setLastKind(kind)
+    setColor("#EFC000")
+    setText("")
+    setCaption("")
+    setInvalid(null)
+  }
+  const title =
+    kind === "swatch" ? t("moodboard.addSwatch") : kind === "note" ? t("moodboard.addNote") : t("moodboard.addLink")
+
+  return (
+    <Modal title={title} open={kind !== null} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (kind === "swatch") {
+            if (!/^#[0-9a-fA-F]{6}$/.test(color)) return setInvalid(t("moodboard.invalidColor"))
+            onSubmit({ type: "COLOR_SWATCH", color, caption: caption.trim() || undefined })
+          } else if (kind === "note") {
+            if (!text.trim()) return
+            onSubmit({ type: "TEXT_NOTE", content: text.trim() })
+          } else if (kind === "url") {
+            if (!safeHttpUrl(text.trim())) return setInvalid(t("moodboard.invalidUrl"))
+            onSubmit({ type: "URL_EMBED", content: text.trim(), caption: caption.trim() || undefined })
+          }
+        }}
+      >
+        {kind === "swatch" ? (
+          <Field label={t("moodboard.color")}>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label={t("moodboard.colorPicker")}
+                value={/^#[0-9a-fA-F]{6}$/.test(color) ? color : "#000000"}
+                onChange={(e) => { setColor(e.target.value.toUpperCase()); setInvalid(null) }}
+                className="h-9 w-12 cursor-pointer rounded-[3px] border border-border bg-surface-2"
+              />
+              <Input
+                value={color}
+                onChange={(e) => { setColor(e.target.value); setInvalid(null) }}
+                className="font-mono"
+                placeholder="#EFC000"
+                pattern="#[0-9a-fA-F]{6}"
+                required
+                autoFocus
+              />
+            </div>
+          </Field>
+        ) : kind === "note" ? (
+          <Field label={t("moodboard.note")}>
+            <Textarea value={text} onChange={(e) => setText(e.target.value)} required autoFocus maxLength={2000} />
+          </Field>
+        ) : (
+          <Field label={t("moodboard.url")}>
+            <Input
+              type="url"
+              inputMode="url"
+              value={text}
+              onChange={(e) => { setText(e.target.value); setInvalid(null) }}
+              placeholder="https://"
+              required
+              autoFocus
+            />
+          </Field>
+        )}
+        {kind === "swatch" || kind === "url" ? (
+          <Field label={t("moodboard.captionOptional")}>
+            <Input value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={300} />
+          </Field>
+        ) : null}
+        <ErrorNote message={invalid} />
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending ? t("common.saving") : title}
+        </Button>
+      </form>
+    </Modal>
+  )
+}
+
 function ItemCard({ item, fill = false, onDelete }: { item: Item; fill?: boolean; onDelete: () => void }) {
+  const { t } = useI18n()
   const h = fill ? 180 : item.height
   return (
     <div
       className="relative overflow-hidden rounded-[4px] border border-border bg-surface shadow-lg"
       style={{ height: h }}
     >
-      <button
-        className="absolute right-1.5 top-1.5 z-10 cursor-pointer rounded bg-black/60 p-1 text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
+      <IconButton
+        label={t("moodboard.remove")}
+        className={`absolute right-1.5 top-1.5 z-10 rounded bg-black/60 p-1 !text-text/80 hover:!text-smpte-red ${revealOnHover}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
-        title="Remove"
       >
-        <Trash2 size={11} />
-      </button>
+        <Trash2 size={11} aria-hidden="true" />
+      </IconButton>
 
       {item.type === "IMAGE" && item.asset ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -238,9 +357,10 @@ function ItemCard({ item, fill = false, onDelete }: { item: Item; fill?: boolean
         </div>
       ) : (
         <a
-          href={item.content ?? "#"}
+          /* http(s) only — legacy rows could hold javascript:/data: URLs */
+          href={safeHttpUrl(item.content)}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="flex h-full flex-col justify-between p-3 hover:bg-surface-2"
           onPointerDown={(e) => e.stopPropagation()}
         >

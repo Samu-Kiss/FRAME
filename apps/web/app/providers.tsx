@@ -7,13 +7,20 @@ import superjson from "superjson"
 import { trpc } from "@/lib/trpc"
 import { getAccessToken } from "@/lib/supabase"
 import { I18nProvider } from "@/lib/i18n"
+import { isRateLimited } from "@/lib/errors"
+import { apiUrl } from "@/lib/apiUrl"
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: false },
+          queries: {
+            staleTime: 15_000,
+            // One retry, except when rate limited — retrying a 429 only digs deeper.
+            retry: (failureCount, error) => !isRateLimited(error) && failureCount < 1,
+            refetchOnWindowFocus: false,
+          },
         },
       })
   )
@@ -21,7 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     trpc.createClient({
       links: [
         httpBatchLink({
-          url: `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"}/trpc`,
+          url: apiUrl("/trpc"),
           transformer: superjson,
           async headers() {
             const token = await getAccessToken()

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "./supabase.js"
 import { env } from "../env.js"
+import { MAX_UPLOAD_BYTES, safePathSegment } from "./upload.js"
 
 let bucketReady = false
 let publicBucketReady = false
@@ -23,8 +24,10 @@ async function ensurePublicBucket() {
   if (!data) {
     await supabaseAdmin.storage.createBucket(PUBLIC_BUCKET, {
       public: true,
-      fileSizeLimit: 20 * 1024 * 1024,
-      allowedMimeTypes: ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"],
+      fileSizeLimit: MAX_UPLOAD_BYTES,
+      // No image/svg+xml: SVGs served inline from a public bucket can
+      // execute embedded scripts (stored XSS). Raster formats only.
+      allowedMimeTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
     })
   }
   publicBucketReady = true
@@ -39,8 +42,14 @@ export async function uploadPublicImage(params: {
   contentType: string
 }): Promise<{ storagePath: string; publicUrl: string }> {
   await ensurePublicBucket()
-  const safeName = params.filename.replace(/[^\w.\-]+/g, "_").slice(-80)
-  const storagePath = `projects/${params.projectId}/${params.scope}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`
+  // Every segment is sanitised: projectId/scope are validated upstream, but
+  // the key must stay inside projects/<id>/ even if a caller slips.
+  const storagePath = [
+    "projects",
+    safePathSegment(params.projectId),
+    safePathSegment(params.scope),
+    `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safePathSegment(params.filename)}`,
+  ].join("/")
 
   const { error } = await supabaseAdmin.storage
     .from(PUBLIC_BUCKET)
@@ -62,11 +71,18 @@ export async function uploadExport(params: {
   contentType: string
 }): Promise<{ storagePath: string; signedUrl: string }> {
   await ensureBucket()
-  const storagePath = `exports/${params.projectId}/${Date.now()}-${params.filename}`
+  // Filenames can embed user data (e.g. slate-<shotNumber>.png), so they're
+  // slugified; the random suffix makes keys unique, so no upsert is needed
+  // and concurrent exports can never overwrite each other.
+  const storagePath = [
+    "exports",
+    safePathSegment(params.projectId),
+    `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safePathSegment(params.filename, 120, "export")}`,
+  ].join("/")
 
   const { error: uploadError } = await supabaseAdmin.storage
     .from(env.STORAGE_BUCKET)
-    .upload(storagePath, params.body, { contentType: params.contentType, upsert: true })
+    .upload(storagePath, params.body, { contentType: params.contentType })
   if (uploadError) throw uploadError
 
   const { data, error: signError } = await supabaseAdmin.storage

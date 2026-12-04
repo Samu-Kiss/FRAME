@@ -5,13 +5,27 @@
 // Deterministic and transparent: scene headings by INT./EXT. prefix,
 // characters from CHARACTER blocks, daylight from the heading's time-of-day.
 
+// Mirrors the Prisma DaylightType enum
+export const DAYLIGHT_VALUES = [
+  "DAWN", "MORNING", "MIDDAY", "AFTERNOON", "SUNSET", "NIGHT", "DEEP_NIGHT", "STUDIO",
+] as const
+export type Daylight = (typeof DAYLIGHT_VALUES)[number]
+
 export interface ParsedScene {
   heading: string
   intExt: "INT" | "EXT" | "INT/EXT" | null
   location: string
-  daylight: string // DaylightType enum value
+  daylight: Daylight // DaylightType enum value
   action: string
   characters: string[]
+  // Optional breakdown elements — only filled by the AI breakdown
+  // (services/breakdownAi.ts). The rule-based parser leaves them undefined.
+  props?: string[]
+  wardrobe?: string[]
+  vehicles?: string[]
+  sfx?: string[]
+  makeup?: string[]
+  extras?: string[]
 }
 
 export interface BreakdownResult {
@@ -19,7 +33,7 @@ export interface BreakdownResult {
   characters: string[] // unique across the whole script
 }
 
-const DAYLIGHT_MAP: { re: RegExp; value: string }[] = [
+const DAYLIGHT_MAP: { re: RegExp; value: Daylight }[] = [
   { re: /\bDAWN\b/i, value: "DAWN" },
   { re: /\b(MORNING|SUNRISE)\b/i, value: "MORNING" },
   { re: /\b(NOON|MIDDAY)\b/i, value: "MIDDAY" },
@@ -31,7 +45,7 @@ const DAYLIGHT_MAP: { re: RegExp; value: string }[] = [
   { re: /\bDAY\b/i, value: "MIDDAY" },
 ]
 
-function daylightFrom(heading: string): string {
+function daylightFrom(heading: string): Daylight {
   for (const { re, value } of DAYLIGHT_MAP) if (re.test(heading)) return value
   return "MORNING"
 }
@@ -48,12 +62,12 @@ function parseHeading(text: string): { intExt: ParsedScene["intExt"]; location: 
   return { intExt, location: loc || text.trim() }
 }
 
-interface SPBlock {
+export interface SPBlock {
   blockType?: string
   text: string
 }
 
-function flatten(doc: unknown): SPBlock[] {
+export function flatten(doc: unknown): SPBlock[] {
   if (!doc || typeof doc !== "object") return []
   const d = doc as { content?: { type?: string; attrs?: { blockType?: string }; content?: { text?: string }[] }[] }
   return (d.content ?? []).map((node) => ({

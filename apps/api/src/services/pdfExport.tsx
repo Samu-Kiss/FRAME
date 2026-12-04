@@ -10,6 +10,7 @@ import { SimpleListDocument } from "./pdf/SimpleList.js"
 import { StripboardDocument } from "./pdf/Stripboard.js"
 import { toCsv } from "./csv.js"
 import { richTextToPlain } from "./richtext.js"
+import { notFound } from "./errors.js"
 
 const enumLabel = (v: string) =>
   v.toLowerCase().split("_").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
@@ -41,7 +42,7 @@ export async function generateCallSheet(projectId: string, productionDayId: stri
       talentCalls: { orderBy: { callTime: "asc" }, include: { person: { select: { name: true, role: true } } } },
     },
   })
-  if (!day || day.projectId !== projectId) throw new Error("ENTITY_NOT_FOUND:productionDay")
+  if (!day || day.projectId !== projectId) throw notFound("productionDay")
 
   const buffer = await renderToBuffer(
     <CallSheetDocument

@@ -7,6 +7,7 @@ import {
 import type { PrismaClientType } from "@frame/db"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
 import { assertInProject } from "./structure.js"
+import { assertAllInProject, uniqueIds } from "../lib/projectScope.js"
 
 const stylingInclude = {
   character: { select: { id: true, name: true, talent: { select: { characterName: true } } } },
@@ -38,6 +39,7 @@ export const stylingsRouter = router({
     .input(stylingCreateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertTalent(ctx.prisma, input.characterId, input.projectId)
+      await assertAllInProject(ctx.prisma, "scene", input.sceneIds, input.projectId)
       return ctx.prisma.styling.create({
         data: {
           projectId: input.projectId,
@@ -45,7 +47,7 @@ export const stylingsRouter = router({
           lookName: input.lookName,
           description: input.description as never,
           notes: input.notes as never,
-          scenes: input.sceneIds?.length ? { connect: input.sceneIds.map((id) => ({ id })) } : undefined,
+          scenes: input.sceneIds?.length ? { connect: uniqueIds(input.sceneIds).map((id) => ({ id })) } : undefined,
         },
         include: stylingInclude,
       })
@@ -56,13 +58,14 @@ export const stylingsRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.styling, input.stylingId, input.projectId, "styling")
       if (input.data.characterId) await assertTalent(ctx.prisma, input.data.characterId, input.projectId)
+      await assertAllInProject(ctx.prisma, "scene", input.sceneIds, input.projectId)
       return ctx.prisma.styling.update({
         where: { id: input.stylingId },
         data: {
           ...input.data,
           description: input.data.description as never,
           notes: input.data.notes as never,
-          ...(input.sceneIds ? { scenes: { set: input.sceneIds.map((id) => ({ id })) } } : {}),
+          ...(input.sceneIds ? { scenes: { set: uniqueIds(input.sceneIds).map((id) => ({ id })) } } : {}),
         },
         include: stylingInclude,
       })

@@ -1,4 +1,5 @@
 import { prisma } from "@frame/db"
+import { notFound } from "./errors.js"
 
 // SlateConfig resolver (§4.11): auto fields pull from the linked data,
 // manual fields echo what the user typed. Pure data — the PDF/PNG/preview
@@ -53,32 +54,47 @@ export const DEFAULT_SLATE_CONFIG: SlateConfig = {
 }
 
 export async function resolveSlate(projectId: string, shotId: string) {
-  const shot = await prisma.shot.findUniqueOrThrow({
+  const shot = await prisma.shot.findUnique({
     where: { id: shotId },
     include: {
       scene: { select: { number: true, projectId: true } },
       equipment: { include: { equipment: { select: { name: true, type: true } } } },
     },
   })
-  if (shot.projectId !== projectId) throw new Error("ENTITY_NOT_FOUND:shot")
+  if (!shot || shot.projectId !== projectId) throw notFound("shot")
 
-  const [project, persons, nextDay] = await Promise.all([
-    prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { title: true } }),
+  // Calendar dates are stored as UTC midnight: "today" starts at UTC 00:00.
+  const now = new Date()
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+
+  const [project, persons, nextDay, shotDays] = await Promise.all([
+    prisma.project.findUnique({ where: { id: projectId }, select: { title: true } }),
     prisma.person.findMany({
       where: { projectId, department: { in: ["DIRECTION", "PHOTOGRAPHY"] } },
       select: { name: true, role: true, department: true },
     }),
     prisma.productionDay.findFirst({
-      where: { projectId, date: { gte: new Date() } },
+      where: { projectId, date: { gte: today } },
+      orderBy: { date: "asc" },
+      select: { date: true },
+    }),
+    // the production day(s) this shot is scheduled on
+    prisma.productionDay.findMany({
+      where: { projectId, scheduleBlocks: { some: { shots: { some: { shotId } } } } },
       orderBy: { date: "asc" },
       select: { date: true },
     }),
   ])
 
+  if (!project) throw notFound("project")
+
   const director = persons.find((p) => p.department === "DIRECTION" && /director\b/i.test(p.role) && !/asist|assist/i.test(p.role))
   const dop = persons.find((p) => p.department === "PHOTOGRAPHY" && /(fotograf|photo|d\.?o\.?p|dp\b)/i.test(p.role))
   const camera = shot.equipment.map((e) => e.equipment).find((e) => e.type === "CAMERA")
-  const slateDate = (nextDay?.date ?? new Date()).toISOString().slice(0, 10)
+  // DATE: the shot's own shoot day (next upcoming one, else the last one it
+  // was scheduled on), then the project's next shoot day, then today.
+  const shotDay = shotDays.find((d) => d.date >= today) ?? shotDays[shotDays.length - 1]
+  const slateDate = (shotDay?.date ?? nextDay?.date ?? now).toISOString().slice(0, 10)
 
   const AUTO_VALUES: Record<string, string> = {
     production: project.title,
