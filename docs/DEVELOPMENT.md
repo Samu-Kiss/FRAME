@@ -53,7 +53,7 @@ equipment and a production day with parallel schedule blocks.
 ### Useful commands
 
 ```bash
-pnpm test           # vitest (diff util, plan limits, validators)
+pnpm test           # vitest (db diff, api: plans/rate limit/export queue/AI breakdown, validators)
 pnpm typecheck      # tsc across the workspace
 pnpm db:generate    # regenerate the Prisma client
 npx supabase stop   # stop the local stack
@@ -84,23 +84,35 @@ Same code, cloud env vars:
 2. **API** (Railway / Fly.io) — deploy `apps/api` with:
    `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
    `STORAGE_BUCKET=frame-assets`, `WEB_ORIGIN=<web URL>`, `NODE_ENV=production`.
-   Start command: `pnpm --filter @frame/api start`.
+   Start command: `pnpm --filter @frame/api start`. Optional: `REDIS_URL` (export
+   queue), `ANTHROPIC_API_KEY` (AI breakdown), `RATE_LIMIT_*` — see the table above.
 3. **Web** (Vercel) — root `apps/web`, env:
    `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
    `NEXT_PUBLIC_API_URL=<api URL>`.
 
 The `SERVICE_ROLE_KEY` only ever lives in the API (§2.11 of the technical doc).
 
-## Deferred (future work)
+## Optional services & production hardening (v0.6)
 
-The MVP 1.0, MVP+ and v2.0 roadmaps are complete. Still open as future work:
-async export queue (BullMQ + Redis), live DB-sync feed via `postgres_changes`
-(needs RLS — presence uses broadcast, notifications poll every 30s), RLS
-policies, rate limiting, an LLM-backed script breakdown (the current one is a
-deterministic parser), and a **native mobile app** — a separate React
-Native/Expo product against the same tRPC API, out of scope for this web
-monorepo (the PWA covers installable mobile use meanwhile). The seams are in
-place — see `apps/api/src/services/pdfExport.tsx` and §2.14 of the doc.
+All of these are off or have safe defaults, so local dev works with just Supabase.
+
+| Feature | Env (API) | Notes |
+|---|---|---|
+| **Rate limiting** | `RATE_LIMIT_ENABLED` (on), `RATE_LIMIT_WINDOW_MS` (60000), `RATE_LIMIT_MAX` (300), `RATE_LIMIT_EXPENSIVE_MAX` (20) | In-memory fixed window per user id (fallback: first `X-Forwarded-For` hop — only safe behind a proxy that sets it). Expensive endpoints (exports, breakdown, weather, upload) have their own per-endpoint bucket. Per instance: multiple API instances need a shared store (`RateLimiter.consume()` in `apps/api/src/lib/rateLimit.ts`). |
+| **Async exports** | `REDIS_URL`, `EXPORT_WORKER_INLINE` (true), `EXPORT_WORKER_CONCURRENCY` (2) | Without `REDIS_URL` exports render synchronously as before. With it, `exports.request` enqueues on BullMQ and the web polls `exports.status`. Run the worker separately with `pnpm --filter @frame/api worker` and `EXPORT_WORKER_INLINE=false`. |
+| **AI script breakdown** | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (`claude-sonnet-5-5`), `ANTHROPIC_TIMEOUT_MS` (60000) | Pro/Team only. Any failure falls back to the deterministic parser. Very long scripts (>12 chunks) stay on the parser. |
+
+**RLS + live sync.** Migration `20261204000000_rls_and_realtime` enables RLS on every
+table with member-scoped `SELECT` policies for `authenticated` and no write
+policies — all writes go through the API. The API connects as `postgres` (table
+owner / `BYPASSRLS`), so it is unaffected; **don't point `DATABASE_URL` at a custom
+role without `BYPASSRLS`**. The web subscribes to `postgres_changes`
+(`apps/web/lib/realtime.ts`): notifications arrive live (5 min fallback poll) and
+`useProjectLiveSync` invalidates tRPC queries when collaborators edit. Realtime
+DELETE events are not RLS-filtered (they carry only the row id).
+
+**Out of scope:** a **native mobile app** — a separate React Native/Expo product
+against the same tRPC API. The PWA covers installable mobile use meanwhile.
 
 > Weather uses [open-meteo](https://open-meteo.com) — free and keyless. The
 > forecast only reaches ~16 days ahead, so it appears only for near-term shoot
