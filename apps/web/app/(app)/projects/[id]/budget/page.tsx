@@ -21,7 +21,7 @@ const CATEGORIES = [
 export default function BudgetPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
-  const { t, fmtMoney } = useI18n()
+  const { t, tp, fmtMoney } = useI18n()
   const confirm = useConfirm()
   const budget = trpc.budget.list.useQuery({ projectId })
   const [open, setOpen] = useState(false)
@@ -34,7 +34,10 @@ export default function BudgetPage({ params }: { params: Promise<{ id: string }>
 
   if (!budget.data) return <QueryState query={budget} />
   const d = budget.data
-  const variance = d.actualTotal - d.estimatedTotal
+  // Variance only over lines that already have an actual cost — lines still
+  // to be paid would otherwise read as "under budget".
+  const withActual = d.items.filter((it) => it.actual != null)
+  const variance = withActual.reduce((n, it) => n + (it.actual! - it.estimated) * it.quantity, 0)
   const categoriesWithItems = CATEGORIES.filter((c) => d.byCategory[c])
 
   function exportCsv() {
@@ -93,16 +96,35 @@ export default function BudgetPage({ params }: { params: Promise<{ id: string }>
         </Card>
         <Card>
           <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{t("budget.variance")}</p>
-          <p className="font-display mt-2 text-2xl font-bold" style={{ color: variance > 0 ? SMPTE.red : SMPTE.green }}>
-            {variance > 0 ? "+" : ""}{fmtMoney(variance)}
-          </p>
+          {withActual.length === 0 ? (
+            <>
+              <p className="font-display mt-2 text-2xl font-bold text-muted">—</p>
+              <p className="mt-1 text-[11px] text-muted">{t("budget.noActuals")}</p>
+            </>
+          ) : (
+            <>
+              <p
+                className="font-display mt-2 text-2xl font-bold"
+                style={{ color: variance > 0 ? SMPTE.red : SMPTE.green }}
+              >
+                {variance === 0
+                  ? t("budget.onBudget")
+                  : t(variance > 0 ? "budget.over" : "budget.under", { amount: fmtMoney(Math.abs(variance)) })}
+              </p>
+              <p className="mt-1 text-[11px] text-muted">{tp("budget.varianceBasis", withActual.length)}</p>
+            </>
+          )}
         </Card>
       </div>
 
       <ErrorNote message={error} />
 
       {!d.items.length ? (
-        <EmptyState title={t("budget.empty")} hint={t("budget.emptyHint")} />
+        <EmptyState
+          title={t("budget.empty")}
+          hint={t("budget.emptyHint")}
+          action={<Button onClick={() => setOpen(true)}>{t("budget.add")}</Button>}
+        />
       ) : (
         <div className="space-y-5">
           {categoriesWithItems.map((cat) => {
@@ -182,21 +204,77 @@ function BudgetRow({
         <input aria-label={t("budget.col.unit")} className={`${cell} w-16`} defaultValue={item.unit ?? ""} placeholder="—" onBlur={(e) => { const v = e.target.value || null; if (v !== item.unit) onUpdate({ unit: v }) }} />
       </td>
       <td className="px-3 py-1.5">
-        <input aria-label={t("budget.col.estUnit")} type="number" className={`font-mono ${cell} w-20`} defaultValue={item.estimated} onBlur={numOnBlur("estimated", item.estimated)} />
+        <MoneyInput
+          label={t("budget.col.estUnit")}
+          value={item.estimated}
+          onCommit={(v) => { if (v !== null && v !== item.estimated) onUpdate({ estimated: v }) }}
+        />
       </td>
       <td className="font-mono px-3 py-1.5 text-muted">{fmtMoney(item.estimated * item.quantity)}</td>
       <td className="px-3 py-1.5">
-        <input aria-label={t("budget.col.actUnit")} type="number" className={`font-mono ${cell} w-20`} defaultValue={item.actual ?? ""} placeholder="—" onBlur={numOnBlur("actual", item.actual)} />
+        <MoneyInput
+          label={t("budget.col.actUnit")}
+          value={item.actual}
+          onCommit={(v) => { if (v !== item.actual) onUpdate({ actual: v }) }}
+        />
       </td>
       <td className={`font-mono px-3 py-1.5 ${item.actual != null ? "" : "text-muted"}`} style={item.actual != null ? { color: SMPTE.green } : undefined}>
         {item.actual != null ? fmtMoney(item.actual * item.quantity) : "—"}
       </td>
       <td className="px-3 py-1.5">
         <IconButton label={t("budget.deleteLine", { name: item.label })} className={`hover:!text-smpte-red ${revealOnHover}`} onClick={onDelete}>
-          <Trash2 size={12} />
+          <Trash2 size={12} aria-hidden="true" />
         </IconButton>
       </td>
     </tr>
+  )
+}
+
+/**
+ * Inline money cell: shows the formatted amount ("$1,500") at rest and the
+ * raw number while focused; commits on blur / Enter, Escape reverts.
+ */
+function MoneyInput({
+  label, value, onCommit,
+}: {
+  label: string
+  value: number | null
+  onCommit: (v: number | null) => void
+}) {
+  const { fmtMoney } = useI18n()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState("")
+  const display = value == null ? "" : fmtMoney(value)
+  const commit = () => {
+    setEditing(false)
+    const raw = draft.trim().replace(",", ".")
+    if (raw === "") return onCommit(null)
+    const n = Number(raw)
+    if (Number.isFinite(n) && n >= 0) onCommit(n)
+  }
+  return (
+    <input
+      aria-label={label}
+      inputMode="decimal"
+      className={`font-mono ${cell} w-24`}
+      placeholder="—"
+      value={editing ? draft : display}
+      onFocus={(e) => {
+        setDraft(value == null ? "" : String(value))
+        setEditing(true)
+        requestAnimationFrame(() => e.target.select())
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur()
+        if (e.key === "Escape") {
+          const el = e.currentTarget
+          setDraft(value == null ? "" : String(value))
+          requestAnimationFrame(() => el.blur())
+        }
+      }}
+    />
   )
 }
 

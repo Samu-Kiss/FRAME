@@ -8,7 +8,7 @@ import { READ_ONLY_PERMISSIONS, FULL_PERMISSIONS, type PermissionSet } from "@fr
 import {
   Avatar, Button, Card, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, useConfirm,
 } from "@/components/ui"
-import { useDocumentTitle, useI18n } from "@/lib/i18n"
+import { useI18n } from "@/lib/i18n"
 import { GREY, PROJECT_STATUS, SMPTE, enumLabel } from "@/lib/theme"
 
 const PROJECT_TYPES = ["COMMERCIAL", "MUSIC_VIDEO", "SHORT_FILM", "FEATURE_FILM", "DOCUMENTARY", "CONTENT", "OTHER"]
@@ -23,7 +23,6 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
   const { t } = useI18n()
-  useDocumentTitle(t("nav.settings"))
   const confirm = useConfirm()
   const project = trpc.project.get.useQuery({ projectId })
   const me = trpc.me.useQuery()

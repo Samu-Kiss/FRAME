@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { Avatar, Button, Card, ErrorNote, MonoChip, QueryState, Select } from "@/components/ui"
-import { useDocumentTitle, useI18n } from "@/lib/i18n"
+import { useI18n } from "@/lib/i18n"
 import { useProjectAccess } from "@/lib/permissions"
 import { PersonModal, useDeletePerson } from "@/components/person-form"
 import { TaskBoard, NewTaskModal } from "@/components/tasks"
@@ -27,7 +27,6 @@ export default function PersonPage({ params }: { params: Promise<{ id: string; p
   const router = useRouter()
   const { can } = useProjectAccess(projectId)
   const deletePerson = useDeletePerson(projectId, setError)
-  useDocumentTitle(person.data?.name, t("nav.people"))
 
   const filteredTasks = useMemo(
     () => (tasks.data ?? []).filter((task) => !fPriority || task.priority === fPriority),

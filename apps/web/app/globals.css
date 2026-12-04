@@ -107,3 +107,26 @@ select:focus-visible {
   height: 0;
   pointer-events: none;
 }
+
+/* ── Location map: dark tiles ─────────────────────────────────────
+   Standard OpenStreetMap tiles, darkened client-side (invert + hue-rotate
+   keeps water blue-ish and roads readable) — no extra tile provider/terms. */
+.frame-dark-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9) saturate(0.6);
+}
+.leaflet-container {
+  background: #0d0d0d;
+}
+.leaflet-container .leaflet-control-attribution {
+  background: rgba(13, 13, 13, 0.8);
+  color: #8a8a8a;
+}
+.leaflet-container .leaflet-control-attribution a {
+  color: #00d4de;
+}
+.leaflet-bar a,
+.leaflet-bar a:hover {
+  background: #161616;
+  color: #f0f0f0;
+  border-bottom-color: #2e2e2e;
+}

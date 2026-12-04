@@ -102,7 +102,7 @@ export function NotificationBell() {
           <span
             aria-hidden="true"
             className="font-mono absolute -right-1.5 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[8px] font-bold text-bg"
-            style={{ background: SMPTE.red }}
+            style={{ background: SMPTE.yellow }}
           >
             {unread > 9 ? "9+" : unread}
           </span>

@@ -5,15 +5,12 @@ import { trpc } from "@/lib/trpc"
 import { Avatar, Button, Card, MonoChip, Select, EmptyState, QueryState } from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
 import { SMPTE, enumLabel } from "@/lib/theme"
+import { ActivityText } from "@/components/activity"
 
-const ACTION_COLOR: Record<string, string> = {
-  CREATED: SMPTE.green,
-  UPDATED: SMPTE.yellow,
-  DELETED: SMPTE.red,
-  RESTORED: SMPTE.cyan,
-}
-
-const ENTITY_TYPES = ["Project", "Act", "Scene", "Shot", "Person", "Location", "Prop", "Equipment", "ProductionDay", "Task", "Styling", "Shotlist"]
+const ENTITY_TYPES = [
+  "Project", "Act", "Scene", "Shot", "Person", "Location", "Prop", "Equipment", "ProductionDay", "ScheduleBlock",
+  "Task", "Styling", "BudgetItem", "Comment", "Shotlist",
+]
 
 type Diff = { op: string; path: string; value?: unknown; oldValue?: unknown }[]
 
@@ -58,9 +55,7 @@ export default function ChangelogPage({ params }: { params: Promise<{ id: string
                     <Avatar name={c.user?.name ?? t("common.system")} />
                     <div className="min-w-0 flex-1">
                       <p className="text-xs">
-                        <span className="font-medium">{c.user?.name ?? t("common.system")}</span>{" "}
-                        <span style={{ color: ACTION_COLOR[c.action] }}>{t(`action.${c.action}`)}</span>{" "}
-                        <span className="text-muted">{enumLabel(c.entityType)}</span>
+                        <ActivityText entry={c} projectId={projectId} />
                       </p>
                       {c.namedVersion ? (
                         <div className="mt-1"><MonoChip color={SMPTE.white}>◆ {c.namedVersion}</MonoChip></div>

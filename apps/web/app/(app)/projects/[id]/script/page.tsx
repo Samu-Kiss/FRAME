@@ -8,7 +8,7 @@ import Text from "@tiptap/extension-text"
 import History from "@tiptap/extension-history"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
-import { useDocumentTitle, useI18n } from "@/lib/i18n"
+import { useI18n } from "@/lib/i18n"
 import { Button, Card, ErrorNote, Modal, MonoChip, QueryState, SectionLabel, Spinner } from "@/components/ui"
 import { ScreenplayBlock, SCREENPLAY_TYPES, type ScreenplayType } from "@/lib/screenplay"
 import { GREY, SMPTE, enumLabel } from "@/lib/theme"
@@ -23,8 +23,6 @@ type SaveState = "saved" | "saving" | "dirty" | "error"
 
 export default function ScriptPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
-  const { t } = useI18n()
-  useDocumentTitle(t("nav.script"))
   const script = trpc.script.get.useQuery({ projectId })
 
   // The editor mounts only once the content is here — no setContent race.

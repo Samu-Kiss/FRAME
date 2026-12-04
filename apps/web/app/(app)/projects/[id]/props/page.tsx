@@ -77,7 +77,7 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
                 <tr key={p.id} className="group border-b border-border-dim/60 hover:bg-surface">
                   <td className="px-4 py-2.5 font-medium">
                     {p.name}
-                    {p._count.tasks > 0 ? <span className="font-mono ml-2 text-[9px] text-smpte-red">{tp("count.tasks", p._count.tasks)}</span> : null}
+                    {p._count.tasks > 0 ? <span className="font-mono ml-2 text-[9px] text-smpte-yellow">{tp("count.tasks", p._count.tasks)}</span> : null}
                   </td>
                   <td className="px-4 py-2.5 text-muted">{enumLabel(p.category)}</td>
                   <td className="font-mono px-4 py-2.5">{p.quantity}</td>

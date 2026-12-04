@@ -4,7 +4,7 @@ import { use, useId, useState } from "react"
 import { Download, FileText, Lock, Loader2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
-import { DATE_SHORT_UTC, useDocumentTitle, useI18n } from "@/lib/i18n"
+import { DATE_SHORT_UTC, useI18n } from "@/lib/i18n"
 import { useProjectAccess } from "@/lib/permissions"
 import { ExportProgress, ExportReadyNote, exportPendingLabel, useExportJobs, type ExportInput } from "@/components/export"
 import { Card, EmptyState, ErrorNote, MonoChip, QueryState, SectionLabel } from "@/components/ui"
@@ -41,7 +41,6 @@ const STATUS_COLOR: Record<string, string> = {
 export default function ExportsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const { t, fmtDate } = useI18n()
-  useDocumentTitle(t("nav.exports"))
   const me = trpc.me.useQuery()
   const { planLimits } = useProjectAccess(projectId)
   const days = trpc.productionDay.list.useQuery({ projectId })

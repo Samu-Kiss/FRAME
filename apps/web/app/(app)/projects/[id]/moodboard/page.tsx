@@ -6,7 +6,9 @@ import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { getAccessToken } from "@/lib/supabase"
 import { parseApiError } from "@/lib/errors"
 import { apiUrl, safeHttpUrl } from "@/lib/apiUrl"
-import { Button, ErrorNote, IconButton, QueryState, Select, revealOnHover, useConfirm } from "@/components/ui"
+import {
+  Button, ErrorNote, Field, IconButton, Input, Modal, QueryState, Select, Textarea, revealOnHover, useConfirm,
+} from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
 import { SMPTE } from "@/lib/theme"
 
@@ -61,6 +63,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
   const canvasRef = useRef<HTMLDivElement>(null)
   // local drag positions so dragging is smooth without waiting on the server
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
+  const [adding, setAdding] = useState<AddKind | null>(null)
 
   async function uploadImage(file: File) {
     setUploading(true)
@@ -127,7 +130,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Button variant="ghost" disabled={uploading} onClick={() => fileInput.current?.click()}>
-          <span className="flex items-center gap-1.5"><ImagePlus size={12} aria-hidden="true" /> {uploading ? t("moodboard.uploading") : t("moodboard.image")}</span>
+          <span className="flex items-center gap-1.5"><ImagePlus size={12} aria-hidden="true" /> {uploading ? t("moodboard.uploading") : t("moodboard.addImage")}</span>
         </Button>
         <input
           ref={fileInput}
@@ -136,34 +139,14 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
           className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadImage(f); e.target.value = "" }}
         />
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const color = prompt(t("moodboard.promptColor"), "#EFC000")
-            if (color && /^#[0-9a-fA-F]{6}$/.test(color)) {
-              addItem.mutate({ projectId, boardId: board.id, type: "COLOR_SWATCH", color })
-            }
-          }}
-        >
-          <span className="flex items-center gap-1.5"><Palette size={12} aria-hidden="true" /> {t("moodboard.swatch")}</span>
+        <Button variant="ghost" onClick={() => setAdding("swatch")}>
+          <span className="flex items-center gap-1.5"><Palette size={12} aria-hidden="true" /> {t("moodboard.addSwatch")}</span>
         </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const text = prompt(t("moodboard.promptNote"))
-            if (text) addItem.mutate({ projectId, boardId: board.id, type: "TEXT_NOTE", content: text })
-          }}
-        >
-          <span className="flex items-center gap-1.5"><StickyNote size={12} aria-hidden="true" /> {t("moodboard.note")}</span>
+        <Button variant="ghost" onClick={() => setAdding("note")}>
+          <span className="flex items-center gap-1.5"><StickyNote size={12} aria-hidden="true" /> {t("moodboard.addNote")}</span>
         </Button>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            const url = prompt(t("moodboard.promptUrl"))
-            if (url) addItem.mutate({ projectId, boardId: board.id, type: "URL_EMBED", content: url })
-          }}
-        >
-          <span className="flex items-center gap-1.5"><Link2 size={12} aria-hidden="true" /> URL</span>
+        <Button variant="ghost" onClick={() => setAdding("url")}>
+          <span className="flex items-center gap-1.5"><Link2 size={12} aria-hidden="true" /> {t("moodboard.addLink")}</span>
         </Button>
 
         <div role="group" aria-label={t("moodboard.layout")} className="ml-auto flex overflow-hidden rounded-[3px] border border-border">
@@ -185,9 +168,17 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
       </div>
 
       {board.items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-border py-24 text-center">
+        <div className="flex flex-col items-center justify-center rounded-md border border-dashed border-border px-4 py-24 text-center">
           <p className="font-display text-sm font-semibold text-muted">{t("moodboard.empty")}</p>
           <p className="mt-1 text-xs text-muted">{t("moodboard.emptyHint")}</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Button disabled={uploading} onClick={() => fileInput.current?.click()}>
+              <span className="flex items-center gap-1.5"><ImagePlus size={12} aria-hidden="true" /> {t("moodboard.addImage")}</span>
+            </Button>
+            <Button variant="ghost" onClick={() => setAdding("note")}>
+              <span className="flex items-center gap-1.5"><StickyNote size={12} aria-hidden="true" /> {t("moodboard.addNote")}</span>
+            </Button>
+          </div>
         </div>
       ) : freeform ? (
         <div
@@ -218,7 +209,121 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
           ))}
         </div>
       )}
+
+      <AddItemModal
+        kind={adding}
+        onClose={() => setAdding(null)}
+        pending={addItem.isPending}
+        onSubmit={(input) =>
+          addItem.mutate(
+            { projectId, boardId: board.id, ...input },
+            { onSuccess: () => setAdding(null) },
+          )
+        }
+      />
     </div>
+  )
+}
+
+type AddKind = "swatch" | "note" | "url"
+type AddInput =
+  | { type: "COLOR_SWATCH"; color: string; caption?: string }
+  | { type: "TEXT_NOTE"; content: string }
+  | { type: "URL_EMBED"; content: string; caption?: string }
+
+/** Form for swatches, notes and reference links (replaces window.prompt). */
+function AddItemModal({
+  kind, onClose, onSubmit, pending,
+}: {
+  kind: AddKind | null
+  onClose: () => void
+  onSubmit: (input: AddInput) => void
+  pending: boolean
+}) {
+  const { t } = useI18n()
+  const [color, setColor] = useState("#EFC000")
+  const [text, setText] = useState("")
+  const [caption, setCaption] = useState("")
+  const [invalid, setInvalid] = useState<string | null>(null)
+  const [lastKind, setLastKind] = useState<AddKind | null>(null)
+  if (kind !== lastKind) {
+    // fresh form each time it opens
+    setLastKind(kind)
+    setColor("#EFC000")
+    setText("")
+    setCaption("")
+    setInvalid(null)
+  }
+  const title =
+    kind === "swatch" ? t("moodboard.addSwatch") : kind === "note" ? t("moodboard.addNote") : t("moodboard.addLink")
+
+  return (
+    <Modal title={title} open={kind !== null} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (kind === "swatch") {
+            if (!/^#[0-9a-fA-F]{6}$/.test(color)) return setInvalid(t("moodboard.invalidColor"))
+            onSubmit({ type: "COLOR_SWATCH", color, caption: caption.trim() || undefined })
+          } else if (kind === "note") {
+            if (!text.trim()) return
+            onSubmit({ type: "TEXT_NOTE", content: text.trim() })
+          } else if (kind === "url") {
+            if (!safeHttpUrl(text.trim())) return setInvalid(t("moodboard.invalidUrl"))
+            onSubmit({ type: "URL_EMBED", content: text.trim(), caption: caption.trim() || undefined })
+          }
+        }}
+      >
+        {kind === "swatch" ? (
+          <Field label={t("moodboard.color")}>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label={t("moodboard.colorPicker")}
+                value={/^#[0-9a-fA-F]{6}$/.test(color) ? color : "#000000"}
+                onChange={(e) => { setColor(e.target.value.toUpperCase()); setInvalid(null) }}
+                className="h-9 w-12 cursor-pointer rounded-[3px] border border-border bg-surface-2"
+              />
+              <Input
+                value={color}
+                onChange={(e) => { setColor(e.target.value); setInvalid(null) }}
+                className="font-mono"
+                placeholder="#EFC000"
+                pattern="#[0-9a-fA-F]{6}"
+                required
+                autoFocus
+              />
+            </div>
+          </Field>
+        ) : kind === "note" ? (
+          <Field label={t("moodboard.note")}>
+            <Textarea value={text} onChange={(e) => setText(e.target.value)} required autoFocus maxLength={2000} />
+          </Field>
+        ) : (
+          <Field label={t("moodboard.url")}>
+            <Input
+              type="url"
+              inputMode="url"
+              value={text}
+              onChange={(e) => { setText(e.target.value); setInvalid(null) }}
+              placeholder="https://"
+              required
+              autoFocus
+            />
+          </Field>
+        )}
+        {kind === "swatch" || kind === "url" ? (
+          <Field label={t("moodboard.captionOptional")}>
+            <Input value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={300} />
+          </Field>
+        ) : null}
+        <ErrorNote message={invalid} />
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending ? t("common.saving") : title}
+        </Button>
+      </form>
+    </Modal>
   )
 }
 
@@ -236,7 +341,7 @@ function ItemCard({ item, fill = false, onDelete }: { item: Item; fill?: boolean
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
       >
-        <Trash2 size={11} />
+        <Trash2 size={11} aria-hidden="true" />
       </IconButton>
 
       {item.type === "IMAGE" && item.asset ? (
