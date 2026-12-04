@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import { SMPTE, PERMIT_STATUS, enumLabel } from "@/lib/theme"
+import { translate } from "@/lib/i18n-core"
 
 export interface MapLocation {
   id: string
@@ -81,8 +82,8 @@ export default function LocationMap({ locations }: { locations: MapLocation[] })
   return (
     <div className="overflow-hidden rounded-md border border-border">
       {pinned.length === 0 ? (
-        <div className="flex h-[420px] items-center justify-center bg-surface-2 text-xs text-faint">
-          No locations have coordinates yet. Add lat/lng to see them on the map.
+        <div className="flex h-[420px] items-center justify-center bg-surface-2 px-4 text-center text-xs text-muted">
+          {translate("locations.noCoords")}
         </div>
       ) : (
         <div ref={ref} style={{ height: 480, background: "#0D0D0D" }} />

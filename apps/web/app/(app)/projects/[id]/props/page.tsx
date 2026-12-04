@@ -5,8 +5,9 @@ import { Plus, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Button, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, Select, Spinner,
+  Button, EmptyState, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, Select, revealOnHover, useConfirm,
 } from "@/components/ui"
+import { useI18n } from "@/lib/i18n"
 import { PROP_STATUS, SMPTE, enumLabel } from "@/lib/theme"
 
 const CATEGORIES = ["PROP", "SET_DRESSING", "VEHICLE", "FOOD", "WEAPON", "DOCUMENT", "TECH", "OTHER"]
@@ -16,6 +17,8 @@ const SOURCES = ["OWN", "RENTED", "PURCHASED", "BORROWED"]
 export default function PropsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
+  const { t, tp, fmtMoney } = useI18n()
+  const confirm = useConfirm()
   const props = trpc.props.list.useQuery({ projectId })
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -31,36 +34,42 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
   const update = trpc.props.update.useMutation({ onSuccess: invalidate, onError })
   const remove = trpc.props.delete.useMutation({ onSuccess: invalidate, onError })
 
-  if (props.isLoading) return <Spinner />
-  const rows = (props.data ?? []).filter((p) => !fStatus || p.status === fStatus)
+  if (!props.data) return <QueryState query={props} />
+  const rows = props.data.filter((p) => !fStatus || p.status === fStatus)
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">Props</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">{t("nav.props")}</h1>
         <div className="flex items-center gap-2">
-          <Select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="!w-40">
-            <option value="">All statuses</option>
+          <Select aria-label={t("filter.status")} value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="!w-40">
+            <option value="">{t("filter.allStatuses")}</option>
             {STATUSES.map((s) => <option key={s} value={s}>{PROP_STATUS[s]!.label}</option>)}
           </Select>
           <Button onClick={() => setOpen(true)}>
-            <span className="flex items-center gap-1.5"><Plus size={12} /> Prop</span>
+            <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("props.add")}</span>
           </Button>
         </div>
       </div>
 
       <ErrorNote message={error} />
 
-      {!rows.length ? (
-        <EmptyState title="No props" hint="Track every prop from searching to returned." />
+      {!props.data.length ? (
+        <EmptyState title={t("props.empty")} hint={t("props.emptyHint")} />
+      ) : !rows.length ? (
+        <EmptyState
+          title={t("props.noMatch")}
+          action={<Button variant="ghost" onClick={() => setFStatus("")}>{t("filter.clear")}</Button>}
+        />
       ) : (
         <div className="overflow-x-auto rounded-md border border-border-dim bg-surface-2">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[720px] text-xs">
             <thead>
               <tr className="border-b border-border-dim text-left">
-                {["Prop", "Category", "Qty", "Status", "Source", "Cost", "Scenes", ""].map((h, i) => (
-                  <th key={i} className="font-mono px-4 py-2.5 text-[9px] font-medium uppercase tracking-[0.12em] text-muted">{h}</th>
+                {[t("props.col.prop"), t("props.col.category"), t("props.col.qty"), t("props.col.status"), t("props.col.source"), t("props.col.cost"), t("props.col.scenes")].map((h, i) => (
+                  <th key={i} scope="col" className="font-mono px-4 py-2.5 text-[9px] font-medium uppercase tracking-[0.12em] text-muted">{h}</th>
                 ))}
+                <th scope="col"><span className="sr-only">{t("common.actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -68,13 +77,14 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
                 <tr key={p.id} className="group border-b border-border-dim/60 hover:bg-surface">
                   <td className="px-4 py-2.5 font-medium">
                     {p.name}
-                    {p._count.tasks > 0 ? <span className="font-mono ml-2 text-[9px] text-smpte-red">{p._count.tasks} task{p._count.tasks === 1 ? "" : "s"}</span> : null}
+                    {p._count.tasks > 0 ? <span className="font-mono ml-2 text-[9px] text-smpte-red">{tp("count.tasks", p._count.tasks)}</span> : null}
                   </td>
                   <td className="px-4 py-2.5 text-muted">{enumLabel(p.category)}</td>
                   <td className="font-mono px-4 py-2.5">{p.quantity}</td>
                   <td className="px-4 py-2.5">
                     <select
-                      className="cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-[11px] hover:border-border focus:outline-none"
+                      aria-label={t("props.statusOf", { name: p.name })}
+                      className="cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-[11px] hover:border-border"
                       value={p.status}
                       style={{ color: PROP_STATUS[p.status]?.color }}
                       onChange={(e) => update.mutate({ projectId, propId: p.id, data: { status: e.target.value as never } })}
@@ -85,19 +95,24 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
                   <td className="px-4 py-2.5 text-muted">
                     {p.source ? `${enumLabel(p.source)}${p.sourceName ? ` — ${p.sourceName}` : ""}` : "—"}
                   </td>
-                  <td className="font-mono px-4 py-2.5 text-muted">{p.cost != null ? `$${p.cost}` : "—"}</td>
+                  <td className="font-mono px-4 py-2.5 text-muted">{p.cost != null ? fmtMoney(p.cost) : "—"}</td>
                   <td className="px-4 py-2.5">
                     <div className="flex flex-wrap gap-1">
-                      {p.sceneProps.map((sp) => <MonoChip key={sp.scene.id} color={SMPTE.white}>SC {sp.scene.number}</MonoChip>)}
+                      {p.sceneProps.map((sp) => <MonoChip key={sp.scene.id} color={SMPTE.white}>{t("common.sceneShort")} {sp.scene.number}</MonoChip>)}
                     </div>
                   </td>
                   <td className="px-4 py-2.5">
-                    <button
-                      className="cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
-                      onClick={() => { if (confirm(`Delete prop "${p.name}"?`)) remove.mutate({ projectId, propId: p.id }) }}
+                    <IconButton
+                      label={t("props.delete", { name: p.name })}
+                      className={`hover:!text-smpte-red ${revealOnHover}`}
+                      onClick={async () => {
+                        if (await confirm({ title: t("props.confirmDelete", { name: p.name }), message: t("confirm.irreversible") })) {
+                          remove.mutate({ projectId, propId: p.id })
+                        }
+                      }}
                     >
                       <Trash2 size={12} />
-                    </button>
+                    </IconButton>
                   </td>
                 </tr>
               ))}
@@ -106,7 +121,7 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
         </div>
       )}
 
-      <Modal title="New prop" open={open} onClose={() => setOpen(false)}>
+      <Modal title={t("props.newTitle")} open={open} onClose={() => setOpen(false)}>
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -122,35 +137,35 @@ export default function PropsPage({ params }: { params: Promise<{ id: string }> 
             })
           }}
         >
-          <Field label="Name">
+          <Field label={t("field.name")}>
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus />
           </Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Category">
+            <Field label={t("props.col.category")}>
               <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                 {CATEGORIES.map((c) => <option key={c} value={c}>{enumLabel(c)}</option>)}
               </Select>
             </Field>
-            <Field label="Quantity">
+            <Field label={t("field.quantity")}>
               <Input type="number" min={0} value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Source">
+            <Field label={t("props.col.source")}>
               <Select value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>
                 <option value="">—</option>
                 {SOURCES.map((s) => <option key={s} value={s}>{enumLabel(s)}</option>)}
               </Select>
             </Field>
-            <Field label="Source name">
+            <Field label={t("props.sourceName")}>
               <Input value={form.sourceName} onChange={(e) => setForm({ ...form, sourceName: e.target.value })} />
             </Field>
           </div>
-          <Field label="Cost (optional)">
+          <Field label={t("props.costOptional")}>
             <Input type="number" min={0} step="0.01" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
           </Field>
           <ErrorNote message={error} />
-          <Button type="submit" disabled={create.isPending} className="w-full">Add prop</Button>
+          <Button type="submit" disabled={create.isPending} className="w-full">{t("props.submit")}</Button>
         </form>
       </Modal>
     </div>

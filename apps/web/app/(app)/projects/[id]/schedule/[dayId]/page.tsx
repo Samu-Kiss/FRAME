@@ -6,8 +6,9 @@ import { ArrowLeft, Download, Plus, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Button, Card, ErrorNote, Field, Input, Modal, MonoChip, SectionLabel, Select, Spinner, StatusBadge, Avatar,
+  Button, Card, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, Avatar, revealOnHover, useConfirm,
 } from "@/components/ui"
+import { DATE_LONG_UTC, useI18n } from "@/lib/i18n"
 import { CommentThread } from "@/components/comments"
 import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 import { BLOCK_STYLE, DAY_STATUS, SMPTE, enumLabel, toMins } from "@/lib/theme"
@@ -26,6 +27,8 @@ function useDay(projectId: string, dayId: string) {
 export default function ProductionDayPage({ params }: { params: Promise<{ id: string; dayId: string }> }) {
   const { id: projectId, dayId } = use(params)
   const utils = trpc.useUtils()
+  const { t, fmtDate } = useI18n()
+  const confirm = useConfirm()
   const day = useDay(projectId, dayId)
   const [error, setError] = useState<string | null>(null)
   const [blockModal, setBlockModal] = useState(false)
@@ -50,24 +53,25 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
     return groups
   }, [day.data])
 
-  if (day.isLoading || !day.data) return <Spinner />
+  if (!day.data) return <QueryState query={day} />
   const d = day.data
 
   return (
     <div>
       <Link href={`/projects/${projectId}/schedule`} className="mb-4 inline-flex items-center gap-1.5 text-xs text-muted hover:text-text">
-        <ArrowLeft size={12} /> Production days
+        <ArrowLeft size={12} aria-hidden="true" /> {t("nav.schedule")}
       </Link>
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-lg font-bold uppercase tracking-[0.12em]">
-            {new Date(d.date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}
+            {fmtDate(d.date, DATE_LONG_UTC)}
           </h1>
-          <div className="mt-2 flex items-center gap-3">
-            <MonoChip color={SMPTE.yellow}>GENERAL CALL {d.generalCallTime}</MonoChip>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <MonoChip color={SMPTE.yellow}>{t("schedule.generalCall")} {d.generalCallTime}</MonoChip>
             <select
-              className="cursor-pointer rounded-[2px] border border-border bg-transparent px-1.5 py-1 text-[10px] focus:outline-none"
+              aria-label={t("schedule.dayStatus")}
+              className="cursor-pointer rounded-[2px] border border-border bg-transparent px-1.5 py-1 text-[10px]"
               value={d.status}
               style={{ color: DAY_STATUS[d.status]?.color }}
               onChange={(e) => updateDay.mutate({ projectId, productionDayId: dayId, data: { status: e.target.value as never } })}
@@ -77,16 +81,16 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
             <span className="text-[11px] text-muted">{d.locations.map((l) => l.location.name).join(" · ")}</span>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="ghost" onClick={() => setBlockModal(true)}>
-            <span className="flex items-center gap-1.5"><Plus size={12} /> Block</span>
+            <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("schedule.block")}</span>
           </Button>
           <Button
             disabled={requestExport.isPending}
             onClick={() => requestExport.mutate({ projectId, type: "CALL_SHEET", entityId: dayId, format: "pdf" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} /> {requestExport.isPending ? exportPendingLabel("Generating…", requestExport.progress) : "Call Sheet PDF"}
+              <Download size={12} aria-hidden="true" /> {requestExport.isPending ? exportPendingLabel(t("common.generating"), requestExport.progress) : t("schedule.callSheetPdf")}
             </span>
           </Button>
         </div>
@@ -98,10 +102,10 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* Timeline */}
         <div className="xl:col-span-2">
-          <SectionLabel label="Day timeline" color={SMPTE.blue} />
+          <SectionLabel label={t("schedule.timeline")} color={SMPTE.blue} />
           {grouped.length === 0 ? (
-            <p className="rounded-md border border-dashed border-border py-10 text-center text-xs text-faint">
-              No schedule blocks yet.
+            <p className="rounded-md border border-dashed border-border py-10 text-center text-xs text-muted">
+              {t("schedule.noBlocks")}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -110,10 +114,10 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
                 const dur = toMins(first.endTime) - toMins(first.startTime)
                 return (
                   <div key={gi} className="flex gap-3">
-                    <div className="font-mono w-20 shrink-0 pt-2 text-right text-[10px] leading-tight text-muted">
+                    <div className="font-mono w-12 shrink-0 pt-2 text-right text-[10px] leading-tight text-muted sm:w-20">
                       {first.startTime}
                       <br />
-                      <span className="text-faint">{first.endTime}</span>
+                      <span className="text-muted/80">{first.endTime}</span>
                     </div>
                     <div className="flex min-w-0 flex-1 gap-1.5">
                       {group.map((block) => {
@@ -132,12 +136,17 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
                               <p className="text-xs font-medium" style={{ color: style.text }}>
                                 {block.label}
                               </p>
-                              <button
-                                className="shrink-0 cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
-                                onClick={() => deleteBlock.mutate({ projectId, blockId: block.id })}
+                              <IconButton
+                                label={t("schedule.deleteBlock", { name: block.label })}
+                                className={`shrink-0 hover:!text-smpte-red ${revealOnHover}`}
+                                onClick={async () => {
+                                  if (await confirm({ title: t("schedule.confirmDeleteBlock", { name: block.label }), message: t("confirm.irreversible") })) {
+                                    deleteBlock.mutate({ projectId, blockId: block.id })
+                                  }
+                                }}
                               >
                                 <Trash2 size={11} />
-                              </button>
+                              </IconButton>
                             </div>
                             <p className="mt-0.5 text-[10px] text-muted">
                               {enumLabel(block.type)}
@@ -150,7 +159,7 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
                                 ))}
                               </div>
                             ) : null}
-                            {block.notes ? <p className="mt-1 text-[10px] text-faint">{block.notes}</p> : null}
+                            {block.notes ? <p className="mt-1 text-[10px] text-muted">{block.notes}</p> : null}
                           </div>
                         )
                       })}
@@ -165,10 +174,10 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
         {/* Calls */}
         <div className="space-y-6">
           <div>
-            <SectionLabel label="Crew calls" color={SMPTE.cyan} />
+            <SectionLabel label={t("schedule.crewCalls")} color={SMPTE.cyan} />
             <Card className="!p-0">
               {d.crewCalls.length === 0 ? (
-                <p className="py-5 text-center text-[11px] text-faint">No crew calls.</p>
+                <p className="py-5 text-center text-[11px] text-muted">{t("schedule.noCrewCalls")}</p>
               ) : (
                 <ul className="divide-y divide-border-dim">
                   {d.crewCalls.map((c) => (
@@ -182,10 +191,10 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
             </Card>
           </div>
           <div>
-            <SectionLabel label="Talent" color={SMPTE.yellow} />
+            <SectionLabel label={t("schedule.talent")} color={SMPTE.yellow} />
             <Card className="!p-0">
               {d.talentCalls.length === 0 ? (
-                <p className="py-5 text-center text-[11px] text-faint">No talent calls.</p>
+                <p className="py-5 text-center text-[11px] text-muted">{t("schedule.noTalentCalls")}</p>
               ) : (
                 <ul className="divide-y divide-border-dim">
                   {d.talentCalls.map((c) => (
@@ -196,7 +205,7 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
                         <MonoChip color={SMPTE.yellow}>{c.callTime}</MonoChip>
                       </div>
                       <p className="font-mono mt-1.5 pl-7 text-[9px] uppercase tracking-wide text-muted">
-                        HMU {c.makeupCallTime ?? "—"} · Set {c.onSetTime ?? "—"} · Wrap {c.wrapTime ?? "—"}
+                        {t("schedule.hmu")} {c.makeupCallTime ?? "—"} · {t("schedule.set")} {c.onSetTime ?? "—"} · {t("schedule.wrap")} {c.wrapTime ?? "—"}
                       </p>
                     </li>
                   ))}
@@ -206,7 +215,7 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
           </div>
           {fromRichText(d.generalNotes) ? (
             <div>
-              <SectionLabel label="Notes" color={SMPTE.white} />
+              <SectionLabel label={t("field.notes")} color={SMPTE.white} />
               <Card>
                 <p className="text-[11px] leading-relaxed text-muted">{fromRichText(d.generalNotes)}</p>
               </Card>
@@ -239,6 +248,7 @@ function NewBlockModal({
   close: () => void
   onDone: () => void
 }) {
+  const { t } = useI18n()
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState({
     startTime: "08:00", endTime: "09:00", type: "SHOOTING", label: "", parallel: false, parallelGroupId: "",
@@ -249,7 +259,7 @@ function NewBlockModal({
   })
 
   return (
-    <Modal title="New schedule block" open={open} onClose={close}>
+    <Modal title={t("schedule.newBlockTitle")} open={open} onClose={close}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -266,28 +276,28 @@ function NewBlockModal({
           })
         }}
       >
-        <Field label="Label">
-          <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} required autoFocus placeholder="e.g. Shooting — Scene 1A" />
+        <Field label={t("field.label")}>
+          <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} required autoFocus placeholder={t("schedule.labelPlaceholder")} />
         </Field>
         <div className="grid grid-cols-3 gap-3">
-          <Field label="Start">
+          <Field label={t("schedule.start")}>
             <Input type="time" value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} required />
           </Field>
-          <Field label="End">
+          <Field label={t("schedule.end")}>
             <Input type="time" value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} required />
           </Field>
-          <Field label="Type">
+          <Field label={t("field.type")}>
             <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-              {BLOCK_TYPES.map((t) => <option key={t} value={t}>{enumLabel(t)}</option>)}
+              {BLOCK_TYPES.map((bt) => <option key={bt} value={bt}>{enumLabel(bt)}</option>)}
             </Select>
           </Field>
         </div>
         <label className="flex items-center gap-2 text-xs text-muted">
           <input type="checkbox" checked={form.parallel} onChange={(e) => setForm({ ...form, parallel: e.target.checked })} />
-          Runs in parallel with other blocks at the same time
+          {t("schedule.parallel")}
         </label>
         {form.parallel ? (
-          <Field label="Parallel group id (blocks sharing it render side by side)">
+          <Field label={t("schedule.parallelGroup")}>
             <Input
               value={form.parallelGroupId}
               onChange={(e) => setForm({ ...form, parallelGroupId: e.target.value })}
@@ -296,7 +306,7 @@ function NewBlockModal({
           </Field>
         ) : null}
         <ErrorNote message={error} />
-        <Button type="submit" disabled={create.isPending} className="w-full">Add block</Button>
+        <Button type="submit" disabled={create.isPending} className="w-full">{t("schedule.addBlock")}</Button>
       </form>
     </Modal>
   )

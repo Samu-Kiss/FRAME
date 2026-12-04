@@ -3,7 +3,7 @@
 // offline fallback page. Data (tRPC/API) is never cached — it needs the
 // network; offline just shows the shell + a friendly notice.
 
-const CACHE = "frame-shell-v1"
+const CACHE = "frame-shell-v2"
 const OFFLINE_URL = "/offline.html"
 const PRECACHE = [OFFLINE_URL, "/manifest.webmanifest"]
 
