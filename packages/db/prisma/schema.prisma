@@ -450,6 +450,7 @@ model Scene {
   @@index([actId])
   @@index([projectId])
   @@index([locationId])
+  @@index([scriptId])
 }
 
 // Shots inherit their location from the parent Scene (resolution #3)
@@ -703,6 +704,7 @@ model ShotStyling {
   styling Styling @relation(fields: [stylingId], references: [id], onDelete: Cascade)
 
   @@id([shotId, stylingId])
+  @@index([stylingId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -740,6 +742,7 @@ model SceneProp {
   prop  Prop  @relation(fields: [propId], references: [id], onDelete: Cascade)
 
   @@id([sceneId, propId])
+  @@index([propId])
 }
 
 model ShotProp {
@@ -750,6 +753,7 @@ model ShotProp {
   prop Prop @relation(fields: [propId], references: [id], onDelete: Cascade)
 
   @@id([shotId, propId])
+  @@index([propId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -785,6 +789,7 @@ model PersonEquipment {
   equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
 
   @@id([crewId, equipmentId])
+  @@index([equipmentId])
 }
 
 model ShotEquipment {
@@ -795,6 +800,7 @@ model ShotEquipment {
   equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
 
   @@id([shotId, equipmentId])
+  @@index([equipmentId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -827,6 +833,7 @@ model ProductionDayLocation {
   location      Location      @relation(fields: [locationId], references: [id], onDelete: Cascade)
 
   @@id([productionDayId, locationId])
+  @@index([locationId])
 }
 
 model ScheduleBlock {
@@ -848,6 +855,7 @@ model ScheduleBlock {
 
   @@index([productionDayId])
   @@index([parallelGroupId])
+  @@index([locationId])
 }
 
 model ScheduleBlockShot {
@@ -858,6 +866,7 @@ model ScheduleBlockShot {
   shot          Shot          @relation(fields: [shotId], references: [id], onDelete: Cascade)
 
   @@id([scheduleBlockId, shotId])
+  @@index([shotId])
 }
 
 model CrewCall {
@@ -868,9 +877,11 @@ model CrewCall {
   callTime        String      // "HH:MM"
 
   productionDay ProductionDay @relation(fields: [productionDayId], references: [id], onDelete: Cascade)
-  person        Person?       @relation(fields: [personId], references: [id])
+  person        Person?       @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@index([productionDayId])
+  @@index([personId])
+  // CHECK (personId IS NULL) <> (department IS NULL) — raw SQL, migration 20261205000000_integrity_constraints
 }
 
 model TalentCall {
@@ -886,6 +897,8 @@ model TalentCall {
   person        Person        @relation(fields: [personId], references: [id], onDelete: Cascade)
 
   @@index([productionDayId])
+  @@unique([productionDayId, personId])
+  @@index([personId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -930,6 +943,9 @@ model Task {
   @@index([personId])
   @@index([status])
   @@index([linkedEntityType, linkedEntityId])
+  @@index([propId])
+  @@index([locationId])
+  @@index([createdById])
 }
 
 model TaskAssignee {
@@ -962,6 +978,7 @@ model MoodboardBoard {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  // CHECK exactly one of projectId/sceneId — raw SQL, migration 20261205000000_integrity_constraints
 }
 
 model MoodboardItem {
@@ -982,6 +999,7 @@ model MoodboardItem {
   asset Asset?         @relation(fields: [assetId], references: [id])
 
   @@index([boardId])
+  @@index([assetId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -1022,6 +1040,8 @@ model Asset {
   @@index([shotId])
   @@index([personId])
   @@index([locationId])
+  @@index([stylingId])
+  @@index([propId])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -1051,6 +1071,7 @@ model ChangeEntry {
   @@index([entityType, entityId])
   @@index([userId])
   @@index([timestamp(sort: Desc)])
+  @@index([projectId, timestamp(sort: Desc)])
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -1066,7 +1087,8 @@ model ExportJob {
   type        ExportType
   entityId    String?         // e.g. ProductionDay.id for CALL_SHEET
   status      ExportJobStatus @default(QUEUED)
-  fileUrl     String?         // signed URL — TTL 1h (enforced at Storage level)
+  fileUrl     String?         // legacy: signed URL at creation — expires after 1h; kept for old rows
+  storagePath String?         // object path in the exports bucket — signed on read (exports.list/status)
   error       String?
   createdAt   DateTime        @default(now())
   completedAt DateTime?
@@ -1128,6 +1150,7 @@ model Notification {
   @@index([userId, read])
   @@index([projectId])
   @@index([createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
 }
 
 // ──────────────────────────────────────────────────────────────

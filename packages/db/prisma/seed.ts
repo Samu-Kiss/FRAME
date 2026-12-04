@@ -9,7 +9,7 @@
  * Login: demo@frame.app / frame-demo-1234
  */
 import { createClient } from "@supabase/supabase-js"
-import { prisma } from "../src/index.js"
+import { prisma, withoutChangelog, type PrismaClientType } from "../src/index.js"
 
 const DEMO_EMAIL = "demo@frame.app"
 const DEMO_PASSWORD = "frame-demo-1234"
@@ -70,11 +70,32 @@ async function main() {
     create: { id: userId, email: DEMO_EMAIL, name: "Demo Director", plan: "PRO" },
   })
 
-  // Drop previous demo project (cascades to all children)
+  // The whole drop + recreate runs in one transaction (a failed seed leaves
+  // the previous demo intact) with the changelog suppressed — seed rows
+  // would otherwise produce ChangeEntry rows with a null userId.
+  await withoutChangelog(() =>
+    prisma.$transaction((tx) => seedDemoProject(tx as unknown as Db, userId), { timeout: 120_000, maxWait: 10_000 }),
+  )
+}
+
+type Db = PrismaClientType
+
+async function seedDemoProject(prisma: Db, userId: string) {
+  // Keep the demo project's identity stable across re-seeds: reuse the
+  // previous demo's id (the demo itself is identified by its owner,
+  // demo@frame.app, whose User row is upserted above and never recreated).
+  const previous = await prisma.project.findFirst({
+    where: { creationSource: "demo_template", ownerId: userId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  })
+
+  // Drop previous demo project(s) (cascades to all children)
   await prisma.project.deleteMany({ where: { creationSource: "demo_template", ownerId: userId } })
 
   const project = await prisma.project.create({
     data: {
+      ...(previous ? { id: previous.id } : {}),
       title: "AFTERGLOW — Fragrance Launch",
       type: "COMMERCIAL",
       client: "Maison Lumen",
@@ -516,7 +537,5 @@ main()
     process.exit(1)
   })
   .finally(async () => {
-    // give fire-and-forget changelog writes a beat to land
-    await new Promise((r) => setTimeout(r, 1500))
     await prisma.$disconnect()
   })
