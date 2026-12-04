@@ -15,12 +15,12 @@ const equipmentFields = z.object({
 
 export const equipmentCreateSchema = z.object({
   projectId: z.string(),
-  assignedCrewIds: z.array(z.string()).optional(),
+  assignedCrewIds: z.array(z.string()).max(500).optional(),
 }).merge(equipmentFields)
 
 export const equipmentUpdateSchema = z.object({
   projectId: z.string(),
   equipmentId: z.string(),
   data: equipmentFields.partial(),
-  assignedCrewIds: z.array(z.string()).optional(),
+  assignedCrewIds: z.array(z.string()).max(500).optional(),
 })

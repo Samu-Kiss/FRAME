@@ -92,11 +92,11 @@ export const shotPeopleSetSchema = z.object({
     role: z.string().max(100).nullable().optional(),
     action: z.string().max(300).nullable().optional(),
     emotion: z.string().max(100).nullable().optional(),
-  })),
+  })).max(500),
 })
 
 export const shotRelationSetSchema = z.object({
   projectId: z.string(),
   shotId: z.string(),
-  ids: z.array(z.string()),
+  ids: z.array(z.string()).max(500),
 })

@@ -5,6 +5,7 @@ import {
   shotCreateSchema, shotUpdateSchema, shotPeopleSetSchema, shotRelationSetSchema,
 } from "@frame/validators"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
+import { assertAllInProject, uniqueIds } from "../lib/projectScope.js"
 
 const CAMERA_KEYS = ["frameSize", "lensSize", "cameraMovements", "cameraAngle"] as const
 
@@ -67,6 +68,7 @@ export const structureRouter = router({
     .input(sceneCreateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.act, input.actId, input.projectId, "act")
+      await assertAllInProject(ctx.prisma, "location", [input.locationId], input.projectId)
       const last = await ctx.prisma.scene.findFirst({
         where: { actId: input.actId },
         orderBy: { order: "desc" },
@@ -90,6 +92,7 @@ export const structureRouter = router({
     .input(sceneUpdateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.scene, input.sceneId, input.projectId, "scene")
+      await assertAllInProject(ctx.prisma, "location", [input.data.locationId], input.projectId)
       return ctx.prisma.scene.update({
         where: { id: input.sceneId },
         data: {
@@ -163,16 +166,21 @@ export const structureRouter = router({
       return { ok: true }
     }),
 
+  // "Replace the set" writes are atomic: a failed insert must not leave
+  // the shot with its links wiped.
   setShotPeople: requirePermission("canEditShotlist")
     .input(shotPeopleSetSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.shot, input.shotId, input.projectId, "shot")
-      await ctx.prisma.shotPerson.deleteMany({ where: { shotId: input.shotId } })
-      if (input.people.length) {
-        await ctx.prisma.shotPerson.createMany({
-          data: input.people.map((p) => ({ shotId: input.shotId, ...p })),
-        })
-      }
+      // last entry wins for a duplicated person (composite PK shotId+personId)
+      const people = [...new Map(input.people.map((p) => [p.personId, p])).values()]
+      await assertAllInProject(ctx.prisma, "person", people.map((p) => p.personId), input.projectId)
+      await ctx.prisma.$transaction([
+        ctx.prisma.shotPerson.deleteMany({ where: { shotId: input.shotId } }),
+        ctx.prisma.shotPerson.createMany({
+          data: people.map((p) => ({ shotId: input.shotId, ...p })),
+        }),
+      ])
       return { ok: true }
     }),
 
@@ -180,12 +188,14 @@ export const structureRouter = router({
     .input(shotRelationSetSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.shot, input.shotId, input.projectId, "shot")
-      await ctx.prisma.shotProp.deleteMany({ where: { shotId: input.shotId } })
-      if (input.ids.length) {
-        await ctx.prisma.shotProp.createMany({
-          data: input.ids.map((propId) => ({ shotId: input.shotId, propId })),
-        })
-      }
+      const ids = uniqueIds(input.ids)
+      await assertAllInProject(ctx.prisma, "prop", ids, input.projectId)
+      await ctx.prisma.$transaction([
+        ctx.prisma.shotProp.deleteMany({ where: { shotId: input.shotId } }),
+        ctx.prisma.shotProp.createMany({
+          data: ids.map((propId) => ({ shotId: input.shotId, propId })),
+        }),
+      ])
       return { ok: true }
     }),
 
@@ -193,12 +203,14 @@ export const structureRouter = router({
     .input(shotRelationSetSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.shot, input.shotId, input.projectId, "shot")
-      await ctx.prisma.shotEquipment.deleteMany({ where: { shotId: input.shotId } })
-      if (input.ids.length) {
-        await ctx.prisma.shotEquipment.createMany({
-          data: input.ids.map((equipmentId) => ({ shotId: input.shotId, equipmentId })),
-        })
-      }
+      const ids = uniqueIds(input.ids)
+      await assertAllInProject(ctx.prisma, "equipment", ids, input.projectId)
+      await ctx.prisma.$transaction([
+        ctx.prisma.shotEquipment.deleteMany({ where: { shotId: input.shotId } }),
+        ctx.prisma.shotEquipment.createMany({
+          data: ids.map((equipmentId) => ({ shotId: input.shotId, equipmentId })),
+        }),
+      ])
       return { ok: true }
     }),
 })

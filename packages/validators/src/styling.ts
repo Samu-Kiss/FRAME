@@ -10,7 +10,7 @@ const stylingFields = z.object({
 export const stylingCreateSchema = z.object({
   projectId: z.string(),
   characterId: z.string(), // Person — must be TALENT
-  sceneIds: z.array(z.string()).optional(),
+  sceneIds: z.array(z.string()).max(500).optional(),
 }).merge(stylingFields)
 
 export const stylingUpdateSchema = z.object({
@@ -19,7 +19,7 @@ export const stylingUpdateSchema = z.object({
   data: stylingFields.partial().extend({
     characterId: z.string().optional(),
   }),
-  sceneIds: z.array(z.string()).optional(), // replaces the scene set when present
+  sceneIds: z.array(z.string()).max(500).optional(), // replaces the scene set when present
 })
 
 const itemFields = z.object({

@@ -16,7 +16,7 @@ export const commentCreateSchema = z.object({
   entityType: commentableEntitySchema,
   entityId: z.string(),
   body: z.string().min(1).max(4000),
-  mentions: z.array(z.string()).optional(), // User.id[]
+  mentions: z.array(z.string()).max(500).optional(), // User.id[]
 })
 
 export const commentDeleteSchema = z.object({

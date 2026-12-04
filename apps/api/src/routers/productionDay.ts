@@ -7,6 +7,7 @@ import {
 } from "@frame/validators"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
 import { assertInProject } from "./structure.js"
+import { assertAllInProject, uniqueIds } from "../lib/projectScope.js"
 
 const dayInclude = {
   locations: { include: { location: true } },
@@ -49,6 +50,8 @@ export const productionDayRouter = router({
   create: requirePermission("canEditSchedule")
     .input(productionDayCreateSchema)
     .mutation(async ({ ctx, input }) => {
+      const locationIds = uniqueIds(input.locationIds)
+      await assertAllInProject(ctx.prisma, "location", locationIds, input.projectId)
       try {
         return await ctx.prisma.productionDay.create({
           data: {
@@ -56,8 +59,8 @@ export const productionDayRouter = router({
             date: new Date(input.date),
             generalCallTime: input.generalCallTime,
             generalNotes: input.generalNotes as never,
-            locations: input.locationIds?.length
-              ? { create: input.locationIds.map((locationId) => ({ locationId })) }
+            locations: locationIds.length
+              ? { create: locationIds.map((locationId) => ({ locationId })) }
               : undefined,
           },
           include: dayInclude,
@@ -74,24 +77,28 @@ export const productionDayRouter = router({
     .input(productionDayUpdateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.productionDay, input.productionDayId, input.projectId, "productionDay")
-      const day = await ctx.prisma.productionDay.update({
-        where: { id: input.productionDayId },
-        data: {
-          ...(input.data.date ? { date: new Date(input.data.date) } : {}),
-          generalCallTime: input.data.generalCallTime,
-          generalNotes: input.data.generalNotes as never,
-          status: input.data.status,
-        },
-      })
-      if (input.locationIds) {
-        await ctx.prisma.productionDayLocation.deleteMany({ where: { productionDayId: day.id } })
-        if (input.locationIds.length) {
-          await ctx.prisma.productionDayLocation.createMany({
-            data: input.locationIds.map((locationId) => ({ productionDayId: day.id, locationId })),
-          })
+      const locationIds = input.locationIds ? uniqueIds(input.locationIds) : undefined
+      await assertAllInProject(ctx.prisma, "location", locationIds, input.projectId)
+      return ctx.prisma.$transaction(async (tx) => {
+        const day = await tx.productionDay.update({
+          where: { id: input.productionDayId },
+          data: {
+            ...(input.data.date ? { date: new Date(input.data.date) } : {}),
+            generalCallTime: input.data.generalCallTime,
+            generalNotes: input.data.generalNotes as never,
+            status: input.data.status,
+          },
+        })
+        if (locationIds) {
+          await tx.productionDayLocation.deleteMany({ where: { productionDayId: day.id } })
+          if (locationIds.length) {
+            await tx.productionDayLocation.createMany({
+              data: locationIds.map((locationId) => ({ productionDayId: day.id, locationId })),
+            })
+          }
         }
-      }
-      return day
+        return day
+      })
     }),
 
   delete: requirePermission("canEditSchedule")
@@ -106,11 +113,14 @@ export const productionDayRouter = router({
     .input(scheduleBlockCreateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.productionDay, input.productionDayId, input.projectId, "productionDay")
-      const { projectId: _p, shotIds, ...data } = input
+      const { projectId: _p, shotIds: rawShotIds, ...data } = input
+      const shotIds = uniqueIds(rawShotIds)
+      await assertAllInProject(ctx.prisma, "location", [data.locationId], input.projectId)
+      await assertAllInProject(ctx.prisma, "shot", shotIds, input.projectId)
       return ctx.prisma.scheduleBlock.create({
         data: {
           ...data,
-          shots: shotIds?.length ? { create: shotIds.map((shotId) => ({ shotId })) } : undefined,
+          shots: shotIds.length ? { create: shotIds.map((shotId) => ({ shotId })) } : undefined,
         },
       })
     }),
@@ -125,19 +135,24 @@ export const productionDayRouter = router({
       if (!block || block.productionDay.projectId !== input.projectId) {
         throw new TRPCError({ code: "NOT_FOUND", message: "ENTITY_NOT_FOUND:scheduleBlock" })
       }
-      const updated = await ctx.prisma.scheduleBlock.update({
-        where: { id: input.blockId },
-        data: input.data,
-      })
-      if (input.shotIds) {
-        await ctx.prisma.scheduleBlockShot.deleteMany({ where: { scheduleBlockId: input.blockId } })
-        if (input.shotIds.length) {
-          await ctx.prisma.scheduleBlockShot.createMany({
-            data: input.shotIds.map((shotId) => ({ scheduleBlockId: input.blockId, shotId })),
-          })
+      const shotIds = input.shotIds ? uniqueIds(input.shotIds) : undefined
+      await assertAllInProject(ctx.prisma, "location", [input.data.locationId], input.projectId)
+      await assertAllInProject(ctx.prisma, "shot", shotIds, input.projectId)
+      return ctx.prisma.$transaction(async (tx) => {
+        const updated = await tx.scheduleBlock.update({
+          where: { id: input.blockId },
+          data: input.data,
+        })
+        if (shotIds) {
+          await tx.scheduleBlockShot.deleteMany({ where: { scheduleBlockId: input.blockId } })
+          if (shotIds.length) {
+            await tx.scheduleBlockShot.createMany({
+              data: shotIds.map((shotId) => ({ scheduleBlockId: input.blockId, shotId })),
+            })
+          }
         }
-      }
-      return updated
+        return updated
+      })
     }),
 
   deleteBlock: requirePermission("canEditSchedule")
@@ -158,12 +173,13 @@ export const productionDayRouter = router({
     .input(crewCallSetSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.productionDay, input.productionDayId, input.projectId, "productionDay")
-      await ctx.prisma.crewCall.deleteMany({ where: { productionDayId: input.productionDayId } })
-      if (input.calls.length) {
-        await ctx.prisma.crewCall.createMany({
+      await assertAllInProject(ctx.prisma, "person", input.calls.map((c) => c.personId), input.projectId)
+      await ctx.prisma.$transaction([
+        ctx.prisma.crewCall.deleteMany({ where: { productionDayId: input.productionDayId } }),
+        ctx.prisma.crewCall.createMany({
           data: input.calls.map((c) => ({ productionDayId: input.productionDayId, ...c })),
-        })
-      }
+        }),
+      ])
       return { ok: true }
     }),
 
@@ -171,12 +187,14 @@ export const productionDayRouter = router({
     .input(talentCallSetSchema)
     .mutation(async ({ ctx, input }) => {
       await assertInProject(ctx.prisma.productionDay, input.productionDayId, input.projectId, "productionDay")
-      await ctx.prisma.talentCall.deleteMany({ where: { productionDayId: input.productionDayId } })
-      if (input.calls.length) {
-        await ctx.prisma.talentCall.createMany({
-          data: input.calls.map((c) => ({ productionDayId: input.productionDayId, ...c })),
-        })
-      }
+      const calls = input.calls
+      await assertAllInProject(ctx.prisma, "person", calls.map((c) => c.personId), input.projectId)
+      await ctx.prisma.$transaction([
+        ctx.prisma.talentCall.deleteMany({ where: { productionDayId: input.productionDayId } }),
+        ctx.prisma.talentCall.createMany({
+          data: calls.map((c) => ({ productionDayId: input.productionDayId, ...c })),
+        }),
+      ])
       return { ok: true }
     }),
 })
