@@ -885,4 +885,32 @@ export const DICT: Record<string, Entry> = {
   "moodboard.captionOptional": { EN: "Caption (optional)", ES: "Pie (opcional)" },
   "moodboard.invalidColor": { EN: "Use a hex color like #EFC000.", ES: "Usa un color hexadecimal como #EFC000." },
   "moodboard.invalidUrl": { EN: "Enter a link that starts with http:// or https://.", ES: "Escribe un enlace que empiece por http:// o https://." },
+
+  // ── auth errors / confirmation ────────────────────────────────
+  "auth.err.invalidCredentials": { EN: "Wrong email or password.", ES: "Correo electrónico o contraseña incorrectos." },
+  "auth.err.emailNotConfirmed": {
+    EN: "Confirm your email first — check your inbox for the link.",
+    ES: "Primero confirma tu correo: revisa tu bandeja de entrada para encontrar el enlace.",
+  },
+  "auth.err.emailTaken": {
+    EN: "An account with this email already exists. Sign in instead.",
+    ES: "Ya existe una cuenta con este correo. Inicia sesión.",
+  },
+  "auth.err.weakPassword": {
+    EN: "That password is too weak. Use at least 8 characters, mixing letters and numbers.",
+    ES: "Esa contraseña es demasiado débil. Usa al menos 8 caracteres combinando letras y números.",
+  },
+  "auth.err.invalidEmail": { EN: "That email address isn't valid.", ES: "Esa dirección de correo no es válida." },
+  "auth.err.rateLimit": {
+    EN: "Too many attempts. Wait a minute and try again.",
+    ES: "Demasiados intentos. Espera un minuto e inténtalo de nuevo.",
+  },
+  "auth.err.signupDisabled": { EN: "New sign-ups are currently closed.", ES: "Los registros nuevos están cerrados por ahora." },
+  "auth.err.generic": { EN: "We couldn't sign you in. Please try again.", ES: "No pudimos completar el acceso. Inténtalo de nuevo." },
+  "auth.checkEmail": { EN: "Check your email", ES: "Revisa tu correo" },
+  "auth.checkEmailHint": {
+    EN: "We sent a confirmation link to {email}. Open it to activate your account, then sign in.",
+    ES: "Enviamos un enlace de confirmación a {email}. Ábrelo para activar tu cuenta y luego inicia sesión.",
+  },
+  "auth.backToSignIn": { EN: "Back to sign in", ES: "Volver a iniciar sesión" },
 }
