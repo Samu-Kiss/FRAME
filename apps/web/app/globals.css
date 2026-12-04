@@ -9,7 +9,10 @@
   --color-border: #2e2e2e;
   --color-border-dim: #1e1e1e;
   --color-text: #f0f0f0;
-  --color-muted: #6b6b6b;
+  /* muted: secondary TEXT. #8a8a8a = 5.6:1 on bg #0d0d0d, 5.0:1 on surface
+     #1a1a1a, 5.3:1 on surface-2 #141414 (WCAG AA ≥ 4.5:1). */
+  --color-muted: #8a8a8a;
+  /* faint: borders / decoration ONLY — fails contrast as text (1.8:1). */
   --color-faint: #3a3a3a;
 
   --color-smpte-white: #f0f0f0;
@@ -34,6 +37,17 @@ body {
 
 ::selection {
   background: color-mix(in srgb, var(--color-smpte-cyan) 30%, transparent);
+}
+
+/* Visible keyboard focus everywhere, in the SMPTE cyan. */
+:focus-visible {
+  outline: 2px solid var(--color-smpte-cyan);
+  outline-offset: 2px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline-offset: 0;
 }
 
 /* thin scrollbars that match the set */
@@ -88,7 +102,7 @@ body {
 }
 .screenplay .sp-block.is-empty::before {
   content: attr(data-placeholder);
-  color: var(--color-faint);
+  color: var(--color-muted);
   float: left;
   height: 0;
   pointer-events: none;
