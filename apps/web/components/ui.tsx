@@ -213,12 +213,22 @@ export function useDialog(open: boolean, onClose: () => void) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
+  // Capture the trigger during the render where `open` flips to true — i.e.
+  // before commit, when a field with autoFocus inside the dialog would
+  // already have stolen focus by the time the effect below runs.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const wasOpen = useRef(false)
+  if (open && !wasOpen.current && typeof document !== "undefined") {
+    triggerRef.current = document.activeElement as HTMLElement | null
+  }
+  wasOpen.current = open
+
   useEffect(() => {
     if (!open) return
     const id = Symbol("dialog")
     dialogStack.push(id)
-    const trigger = document.activeElement as HTMLElement | null
     const node = ref.current
+    const trigger = triggerRef.current
 
     // focus the first focusable element unless something inside already has focus (autoFocus)
     const raf = requestAnimationFrame(() => {
