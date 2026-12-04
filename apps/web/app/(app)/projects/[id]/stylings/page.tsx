@@ -5,8 +5,9 @@ import { Plus, Trash2, Layers } from "lucide-react"
 import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Avatar, Button, Card, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, SectionLabel, Select, Spinner, Textarea,
+  Avatar, Button, Card, EmptyState, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, Textarea, revealOnHover, useConfirm,
 } from "@/components/ui"
+import { useI18n } from "@/lib/i18n"
 import { SMPTE, enumLabel } from "@/lib/theme"
 import { toRichText, fromRichText } from "@/lib/richtext"
 
@@ -23,6 +24,8 @@ const ITEM_STATUSES = Object.keys(ITEM_STATUS)
 export default function StylingsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
+  const { t } = useI18n()
+  const confirm = useConfirm()
   const stylings = trpc.stylings.list.useQuery({ projectId })
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -31,21 +34,21 @@ export default function StylingsPage({ params }: { params: Promise<{ id: string 
   const onError = (e: unknown) => setError(parseApiError(e))
   const remove = trpc.stylings.delete.useMutation({ onSuccess: invalidate, onError })
 
-  if (stylings.isLoading) return <Spinner />
+  if (!stylings.data) return <QueryState query={stylings} />
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">Styling &amp; Looks</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">{t("nav.styling")}</h1>
         <Button onClick={() => setOpen(true)}>
-          <span className="flex items-center gap-1.5"><Plus size={12} /> Look</span>
+          <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("styling.look")}</span>
         </Button>
       </div>
 
       <ErrorNote message={error} />
 
-      {!stylings.data?.length ? (
-        <EmptyState title="No looks yet" hint="A look is specific to one character across one or more scenes (§4.8)." />
+      {!stylings.data.length ? (
+        <EmptyState title={t("styling.empty")} hint={t("styling.emptyHint")} />
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {stylings.data.map((s) => (
@@ -58,20 +61,25 @@ export default function StylingsPage({ params }: { params: Promise<{ id: string 
                     <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
                       <Avatar name={s.character.name} size={14} />
                       {s.character.name}
-                      {s.character.talent?.characterName ? ` as "${s.character.talent.characterName}"` : ""}
+                      {s.character.talent?.characterName ? ` ${t("people.as", { name: s.character.talent.characterName })}` : ""}
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {s.scenes.map((sc) => (
-                    <MonoChip key={sc.id} color={SMPTE.white}>SC {sc.number}</MonoChip>
+                    <MonoChip key={sc.id} color={SMPTE.white}>{t("common.sceneShort")} {sc.number}</MonoChip>
                   ))}
-                  <button
-                    className="cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
-                    onClick={() => { if (confirm(`Delete look "${s.lookName}"?`)) remove.mutate({ projectId, stylingId: s.id }) }}
+                  <IconButton
+                    label={t("styling.deleteLook", { name: s.lookName })}
+                    className={`hover:!text-smpte-red ${revealOnHover}`}
+                    onClick={async () => {
+                      if (await confirm({ title: t("styling.confirmDeleteLook", { name: s.lookName }), message: t("confirm.irreversible") })) {
+                        remove.mutate({ projectId, stylingId: s.id })
+                      }
+                    }}
                   >
                     <Trash2 size={13} />
-                  </button>
+                  </IconButton>
                 </div>
               </div>
               {fromRichText(s.description) ? (
@@ -102,6 +110,8 @@ function ItemList({
   onError: (e: unknown) => void
 }) {
   const utils = trpc.useUtils()
+  const { t } = useI18n()
+  const confirm = useConfirm()
   const invalidate = () => utils.stylings.list.invalidate({ projectId })
   const addItem = trpc.stylings.addItem.useMutation({ onSuccess: invalidate, onError })
   const updateItem = trpc.stylings.updateItem.useMutation({ onSuccess: invalidate, onError })
@@ -112,16 +122,17 @@ function ItemList({
   return (
     <div className="mb-3">
       <div className="mb-1.5 flex items-center justify-between">
-        <SectionLabel label={kind === "garment" ? `Garments · ${items.length}` : `Accessories · ${items.length}`} color={SMPTE.magenta} />
+        <SectionLabel label={`${t(kind === "garment" ? "styling.garments" : "styling.accessories")} · ${items.length}`} color={SMPTE.magenta} />
         <button
-          className="font-mono cursor-pointer text-[10px] uppercase tracking-wider text-faint hover:text-text"
+          className="font-mono cursor-pointer text-[10px] uppercase tracking-wider text-muted hover:text-text"
+          aria-expanded={adding}
           onClick={() => setAdding(!adding)}
         >
-          + add
+          + {t(kind === "garment" ? "styling.addGarment" : "styling.addAccessory")}
         </button>
       </div>
       {items.length === 0 && !adding ? (
-        <p className="py-1 text-[10px] text-faint">None yet.</p>
+        <p className="py-1 text-[10px] text-muted">{t("styling.noneYet")}</p>
       ) : (
         <ul className="space-y-1">
           {items.map((g) => (
@@ -131,26 +142,32 @@ function ItemList({
                 <span className="text-muted"> · {g.color}{g.brand ? ` · ${g.brand}` : ""}{g.size ? ` · ${g.size}` : ""}</span>
               </span>
               <select
-                className="cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-[10px] hover:border-border focus:outline-none"
+                aria-label={t("styling.statusOf", { name: g.item })}
+                className="cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-[10px] hover:border-border"
                 value={g.status}
                 style={{ color: ITEM_STATUS[g.status] }}
                 onChange={(e) => updateItem.mutate({ projectId, itemId: g.id, kind, data: { status: e.target.value as never } })}
               >
                 {ITEM_STATUSES.map((st) => <option key={st} value={st}>{enumLabel(st)}</option>)}
               </select>
-              <button
-                className="cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover/item:opacity-100"
-                onClick={() => deleteItem.mutate({ projectId, itemId: g.id, kind })}
+              <IconButton
+                label={t("styling.deleteItem", { name: g.item })}
+                className="opacity-0 transition-opacity hover:!text-smpte-red group-hover/item:opacity-100 group-focus-within/item:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                onClick={async () => {
+                  if (await confirm({ title: t("styling.confirmDeleteItem", { name: g.item }), message: t("confirm.irreversible") })) {
+                    deleteItem.mutate({ projectId, itemId: g.id, kind })
+                  }
+                }}
               >
                 <Trash2 size={11} />
-              </button>
+              </IconButton>
             </li>
           ))}
         </ul>
       )}
       {adding ? (
         <form
-          className="mt-1.5 flex gap-1.5"
+          className="mt-1.5 flex flex-wrap gap-1.5 sm:flex-nowrap"
           onSubmit={(e) => {
             e.preventDefault()
             addItem.mutate({ projectId, stylingId: styling.id, kind, item: form.item, color: form.color, brand: form.brand || null })
@@ -158,10 +175,10 @@ function ItemList({
             setAdding(false)
           }}
         >
-          <Input value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} required autoFocus placeholder={kind === "garment" ? "Item — e.g. Silk slip dress" : "Item — e.g. Gold chain"} className="!py-1 text-[11px]" />
-          <Input value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} required placeholder="Color" className="!w-24 !py-1 text-[11px]" />
-          <Input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="Brand" className="!w-24 !py-1 text-[11px]" />
-          <Button type="submit" className="!px-3 !py-1">Add</Button>
+          <Input value={form.item} onChange={(e) => setForm({ ...form, item: e.target.value })} required autoFocus aria-label={t("styling.item")} placeholder={t(kind === "garment" ? "styling.garmentPlaceholder" : "styling.accessoryPlaceholder")} className="!py-1 text-[11px]" />
+          <Input value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} required aria-label={t("styling.color")} placeholder={t("styling.color")} className="!w-24 !py-1 text-[11px]" />
+          <Input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} aria-label={t("field.brand")} placeholder={t("field.brand")} className="!w-24 !py-1 text-[11px]" />
+          <Button type="submit" className="!px-3 !py-1">{t("common.add")}</Button>
         </form>
       ) : null}
     </div>
@@ -172,6 +189,7 @@ function ItemList({
 
 function NewLookModal({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
   const utils = trpc.useUtils()
+  const { t } = useI18n()
   const persons = trpc.persons.list.useQuery({ projectId }, { enabled: open })
   const tree = trpc.structure.tree.useQuery({ projectId }, { enabled: open })
   const [error, setError] = useState<string | null>(null)
@@ -193,7 +211,7 @@ function NewLookModal({ projectId, open, onClose }: { projectId: string; open: b
   })
 
   return (
-    <Modal title="New look" open={open} onClose={onClose}>
+    <Modal title={t("styling.newTitle")} open={open} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -207,20 +225,20 @@ function NewLookModal({ projectId, open, onClose }: { projectId: string; open: b
           })
         }}
       >
-        <Field label='Look name (e.g. "Look 1 — Rooftop Night")'>
+        <Field label={t("styling.lookName")}>
           <Input value={form.lookName} onChange={(e) => setForm({ ...form, lookName: e.target.value })} required autoFocus />
         </Field>
-        <Field label="Character (talent)">
+        <Field label={t("styling.character")}>
           <Select value={form.characterId} onChange={(e) => setForm({ ...form, characterId: e.target.value })} required>
-            <option value="">Select talent…</option>
-            {talents.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}{t.talent?.characterName ? ` — "${t.talent.characterName}"` : ""}
+            <option value="">{t("styling.selectTalent")}</option>
+            {talents.map((tal) => (
+              <option key={tal.id} value={tal.id}>
+                {tal.name}{tal.talent?.characterName ? ` — "${tal.talent.characterName}"` : ""}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label={`Scenes (${sceneIds.length} selected)`}>
+        <Field label={t("styling.scenesSelected", { count: sceneIds.length })}>
           <div className="max-h-32 space-y-1 overflow-y-auto rounded-[3px] border border-border bg-surface-2 p-2.5">
             {scenes.map((sc) => (
               <label key={sc.id} className="flex cursor-pointer items-center gap-2 text-xs text-muted hover:text-text">
@@ -231,17 +249,17 @@ function NewLookModal({ projectId, open, onClose }: { projectId: string; open: b
                     setSceneIds(e.target.checked ? [...sceneIds, sc.id] : sceneIds.filter((id) => id !== sc.id))
                   }
                 />
-                <MonoChip color={SMPTE.white}>SC {sc.number}</MonoChip>
+                <MonoChip color={SMPTE.white}>{t("common.sceneShort")} {sc.number}</MonoChip>
                 {sc.title}
               </label>
             ))}
           </div>
         </Field>
-        <Field label="Description (optional)">
+        <Field label={t("field.descriptionOptional")}>
           <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </Field>
         <ErrorNote message={error} />
-        <Button type="submit" disabled={create.isPending} className="w-full">Create look</Button>
+        <Button type="submit" disabled={create.isPending} className="w-full">{t("styling.createLook")}</Button>
       </form>
     </Modal>
   )

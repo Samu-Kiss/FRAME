@@ -6,12 +6,13 @@ import { useRouter } from "next/navigation"
 import { LogOut } from "lucide-react"
 import { supabase } from "@/lib/supabase"
 import { trpc } from "@/lib/trpc"
-import { SmpteBar, Logo, Spinner, MonoChip } from "@/components/ui"
+import { SmpteBar, Logo, Spinner, MonoChip, IconButton, ConfirmProvider } from "@/components/ui"
 import { NotificationBell } from "@/components/notifications"
+import { OfflineBanner } from "@/components/offline-banner"
 import { useI18n } from "@/lib/i18n"
-import { SMPTE } from "@/lib/theme"
+import { SMPTE, GREY } from "@/lib/theme"
 
-const PLAN_COLOR: Record<string, string> = { FREE: "#6B6B6B", PRO: SMPTE.blue, TEAM: SMPTE.cyan }
+const PLAN_COLOR: Record<string, string> = { FREE: GREY, PRO: SMPTE.blue, TEAM: SMPTE.cyan }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter()
@@ -30,17 +31,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }, [router])
 
   if (!authed) return <Spinner />
-  return <Shell>{children}</Shell>
+  return (
+    <ConfirmProvider>
+      <Shell>{children}</Shell>
+    </ConfirmProvider>
+  )
 }
 
 function LanguageToggle() {
-  const { lang, setLang } = useI18n()
+  const { lang, setLang, t } = useI18n()
   return (
-    <div className="flex overflow-hidden rounded-[3px] border border-border">
+    <div role="group" aria-label={t("common.language")} className="flex overflow-hidden rounded-[3px] border border-border">
       {(["EN", "ES"] as const).map((l) => (
         <button
           key={l}
           onClick={() => setLang(l)}
+          aria-pressed={lang === l}
+          aria-label={l === "EN" ? "English" : "Español"}
+          lang={l === "EN" ? "en" : "es"}
           className={`font-mono cursor-pointer px-2 py-1 text-[10px] font-semibold tracking-wider ${
             lang === l ? "bg-surface text-text" : "text-muted hover:text-text"
           }`}
@@ -60,32 +68,35 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <SmpteBar h={4} />
-      <header className="flex items-center justify-between border-b border-border-dim bg-bg-deep px-6 py-3">
-        <Link href="/projects">
-          <Logo size="sm" />
+      <header className="flex items-center justify-between gap-3 border-b border-border-dim bg-bg-deep px-4 py-3 sm:px-6">
+        <Link href="/projects" aria-label={t("common.projects")} className="shrink-0">
+          <span className="hidden sm:block"><Logo size="sm" /></span>
+          <span className="sm:hidden"><Logo size="sm" compact /></span>
         </Link>
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
           {me.data ? (
             <>
-              <MonoChip color={PLAN_COLOR[me.data.plan] ?? "#6B6B6B"}>{me.data.plan}</MonoChip>
-              <span className="text-xs text-muted">{me.data.email}</span>
+              <span className="hidden sm:inline">
+                <MonoChip color={PLAN_COLOR[me.data.plan] ?? GREY}>{me.data.plan}</MonoChip>
+              </span>
+              <span className="hidden truncate text-xs text-muted md:inline">{me.data.email}</span>
             </>
           ) : null}
           <LanguageToggle />
           <NotificationBell />
-          <button
-            title={t("common.signOut")}
-            className="cursor-pointer text-muted transition-colors hover:text-text"
+          <IconButton
+            label={t("common.signOut")}
             onClick={async () => {
               await supabase().auth.signOut()
               router.replace("/login")
             }}
           >
             <LogOut size={15} />
-          </button>
+          </IconButton>
         </div>
       </header>
-      <main className="flex-1">{children}</main>
+      <OfflineBanner />
+      <main className="flex flex-1 flex-col">{children}</main>
     </div>
   )
 }

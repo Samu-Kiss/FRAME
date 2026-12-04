@@ -1,15 +1,16 @@
 "use client"
 
-import { use, useMemo, useState } from "react"
+import { use, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import {
   Plus, Table2, LayoutGrid, ChevronDown, ChevronRight, Trash2, Download, Bookmark, Clapperboard,
 } from "lucide-react"
+import { useI18n } from "@/lib/i18n"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Button, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, Select, Spinner,
-  StatusBadge, Avatar, Textarea, SectionLabel,
+  Button, EmptyState, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, Select,
+  StatusBadge, Avatar, Textarea, SectionLabel, useConfirm,
 } from "@/components/ui"
 import { CommentThread } from "@/components/comments"
 import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
@@ -31,10 +32,18 @@ function useTree(projectId: string) {
 export default function ShotlistPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
+  const { t } = useI18n()
+  const confirm = useConfirm()
   const tree = useTree(projectId)
   const invalidate = () => utils.structure.tree.invalidate({ projectId })
 
   const [view, setView] = useState<"table" | "cards">("table")
+  // Cards read better than the wide table on phones.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 767px)").matches) setView("cards")
+  }, [])
+  const [versionOpen, setVersionOpen] = useState(false)
+  const [versionName, setVersionName] = useState("")
   const [fAct, setFAct] = useState("")
   const [fStatus, setFStatus] = useState("")
   const [fLocation, setFLocation] = useState("")
@@ -53,7 +62,7 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
   const deleteShot = trpc.structure.deleteShot.useMutation({ onSuccess: invalidate, onError })
   const requestExport = useExport({ projectId, onError: setError })
   const nameVersion = trpc.changelog.nameVersion.useMutation({
-    onSuccess: () => setError(null),
+    onSuccess: () => { setError(null); setVersionOpen(false); setVersionName("") },
     onError,
   })
 
@@ -97,22 +106,22 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
       .filter((a) => a.scenes.length > 0)
   }, [tree.data, fAct, fStatus, fLocation, fPerson, search])
 
-  if (tree.isLoading) return <Spinner />
+  const hasFilters = Boolean(fAct || fStatus || fLocation || fPerson || search)
+  const clearFilters = () => { setFAct(""); setFStatus(""); setFLocation(""); setFPerson(""); setSearch("") }
+
+  if (!tree.data) return <QueryState query={tree} />
 
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">Shotlist</h1>
+        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">{t("nav.shotlist")}</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="ghost"
-            title="Save a named version of the current shotlist state"
-            onClick={() => {
-              const name = prompt("Name this version (e.g. 'Shotlist approved — Day 1'):")
-              if (name) nameVersion.mutate({ projectId, entityType: "Shotlist", entityId: projectId, namedVersion: name })
-            }}
+            title={t("shotlist.nameVersionHint")}
+            onClick={() => setVersionOpen(true)}
           >
-            <span className="flex items-center gap-1.5"><Bookmark size={12} /> Name version</span>
+            <span className="flex items-center gap-1.5"><Bookmark size={12} aria-hidden="true" /> {t("shotlist.nameVersion")}</span>
           </Button>
           <Button
             variant="ghost"
@@ -120,7 +129,7 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
             onClick={() => requestExport.mutate({ projectId, type: "SHOT_LIST", format: "pdf" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} />{" "}
+              <Download size={12} aria-hidden="true" />{" "}
               {requestExport.isPending && requestExport.variables?.format === "pdf"
                 ? exportPendingLabel("PDF…", requestExport.progress)
                 : "PDF"}
@@ -132,72 +141,89 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
             onClick={() => requestExport.mutate({ projectId, type: "SHOT_LIST", format: "csv" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} />{" "}
+              <Download size={12} aria-hidden="true" />{" "}
               {requestExport.isPending && requestExport.variables?.format === "csv"
                 ? exportPendingLabel("CSV…", requestExport.progress)
                 : "CSV"}
             </span>
           </Button>
-          <div className="flex overflow-hidden rounded-[3px] border border-border">
+          <div role="group" aria-label={t("common.view")} className="flex overflow-hidden rounded-[3px] border border-border">
             <button
               className={`cursor-pointer px-2.5 py-1.5 ${view === "table" ? "bg-surface text-text" : "text-muted"}`}
               onClick={() => setView("table")}
-              title="Table view"
+              aria-pressed={view === "table"}
+              aria-label={t("view.table")}
+              title={t("view.table")}
             >
-              <Table2 size={13} />
+              <Table2 size={13} aria-hidden="true" />
             </button>
             <button
               className={`cursor-pointer px-2.5 py-1.5 ${view === "cards" ? "bg-surface text-text" : "text-muted"}`}
               onClick={() => setView("cards")}
-              title="Cards view"
+              aria-pressed={view === "cards"}
+              aria-label={t("view.cards")}
+              title={t("view.cards")}
             >
-              <LayoutGrid size={13} />
+              <LayoutGrid size={13} aria-hidden="true" />
             </button>
           </div>
           <Button onClick={() => setModal({ kind: "act" })}>
-            <span className="flex items-center gap-1.5"><Plus size={12} /> Act</span>
+            <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("shotlist.act")}</span>
           </Button>
         </div>
       </div>
 
       {/* Filters (§1.8: act, status, location, person) */}
       <div className="mb-5 flex flex-wrap gap-2">
-        <Select value={fAct} onChange={(e) => setFAct(e.target.value)} className="!w-40">
-          <option value="">All acts</option>
-          {tree.data?.map((a) => (
-            <option key={a.id} value={a.id}>Act {a.number}{a.title ? ` — ${a.title}` : ""}</option>
+        <Select aria-label={t("filter.act")} value={fAct} onChange={(e) => setFAct(e.target.value)} className="!w-40">
+          <option value="">{t("filter.allActs")}</option>
+          {tree.data.map((a) => (
+            <option key={a.id} value={a.id}>{t("shotlist.actN", { n: a.number })}{a.title ? ` — ${a.title}` : ""}</option>
           ))}
         </Select>
-        <Select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="!w-40">
-          <option value="">All statuses</option>
+        <Select aria-label={t("filter.status")} value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="!w-40">
+          <option value="">{t("filter.allStatuses")}</option>
           {STATUSES.map((s) => <option key={s} value={s}>{SHOT_STATUS[s]!.label}</option>)}
         </Select>
-        <Select value={fLocation} onChange={(e) => setFLocation(e.target.value)} className="!w-44">
-          <option value="">All locations</option>
+        <Select aria-label={t("filter.location")} value={fLocation} onChange={(e) => setFLocation(e.target.value)} className="!w-44">
+          <option value="">{t("filter.allLocations")}</option>
           {locations.map(([lid, name]) => <option key={lid} value={lid}>{name}</option>)}
         </Select>
-        <Select value={fPerson} onChange={(e) => setFPerson(e.target.value)} className="!w-40">
-          <option value="">All people</option>
+        <Select aria-label={t("filter.person")} value={fPerson} onChange={(e) => setFPerson(e.target.value)} className="!w-40">
+          <option value="">{t("filter.allPeople")}</option>
           {people.map(([pid, name]) => <option key={pid} value={pid}>{name}</option>)}
         </Select>
-        <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search shots…" className="!w-52" />
+        <Input type="search" aria-label={t("shotlist.search")} value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("shotlist.searchPlaceholder")} className="!w-52" />
+        {hasFilters ? (
+          <Button variant="ghost" onClick={clearFilters}>{t("filter.clear")}</Button>
+        ) : null}
       </div>
 
       <ErrorNote message={error} />
       <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
-      {!tree.data?.length ? (
-        <EmptyState title="No acts yet" hint="Structure is Act → Scene → Shot. Start by adding Act 1." />
+      {!tree.data.length ? (
+        <EmptyState
+          title={t("shotlist.empty")}
+          hint={t("shotlist.emptyHint")}
+          action={<Button onClick={() => setModal({ kind: "act" })}>{t("shotlist.addAct")}</Button>}
+        />
+      ) : hasFilters && filtered.every((a) => a.scenes.every((s) => s.shots.length === 0)) ? (
+        <EmptyState
+          title={t("shotlist.noMatch")}
+          hint={t("shotlist.noMatchHint")}
+          action={<Button variant="ghost" onClick={clearFilters}>{t("filter.clear")}</Button>}
+        />
       ) : (
         filtered.map((act) => (
           <div key={act.id} className="mb-8">
             <div className="mb-3 flex items-center justify-between border-b border-border pb-2">
               <h2 className="font-display text-sm font-bold uppercase tracking-[0.1em]">
-                Act {act.number}
+                {t("shotlist.actN", { n: act.number })}
                 {act.title ? <span className="ml-2 font-normal text-muted">{act.title}</span> : null}
               </h2>
               <Button variant="ghost" onClick={() => setModal({ kind: "scene", actId: act.id })}>
-                <span className="flex items-center gap-1.5"><Plus size={11} /> Scene</span>
+                <span className="flex items-center gap-1.5"><Plus size={11} aria-hidden="true" /> {t("shotlist.scene")}</span>
               </Button>
             </div>
             {act.scenes.map((scene) => (
@@ -208,8 +234,10 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
                 projectId={projectId}
                 onAddShot={() => setModal({ kind: "shot", scene })}
                 onUpdateShot={(shotId, data) => updateShot.mutate({ projectId, shotId, data })}
-                onDeleteShot={(shotId) => {
-                  if (confirm("Delete this shot?")) deleteShot.mutate({ projectId, shotId })
+                onDeleteShot={async (shot) => {
+                  if (await confirm({ title: t("shotlist.confirmDeleteShot", { name: shot.shotNumber }), message: t("confirm.irreversible") })) {
+                    deleteShot.mutate({ projectId, shotId: shot.id })
+                  }
                 }}
               />
             ))}
@@ -218,6 +246,24 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
       )}
 
       <CreateModals projectId={projectId} modal={modal} close={() => setModal(null)} onDone={invalidate} />
+
+      <Modal title={t("shotlist.nameVersion")} open={versionOpen} onClose={() => setVersionOpen(false)}>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (versionName.trim()) {
+              nameVersion.mutate({ projectId, entityType: "Shotlist", entityId: projectId, namedVersion: versionName.trim() })
+            }
+          }}
+        >
+          <p className="text-[11px] text-muted">{t("shotlist.nameVersionHint")}</p>
+          <Field label={t("field.name")}>
+            <Input value={versionName} onChange={(e) => setVersionName(e.target.value)} required autoFocus placeholder={t("shotlist.versionPlaceholder")} />
+          </Field>
+          <Button type="submit" className="w-full" disabled={nameVersion.isPending}>{t("common.save")}</Button>
+        </form>
+      </Modal>
     </div>
   )
 }
@@ -232,37 +278,38 @@ function SceneBlock({
   projectId: string
   onAddShot: () => void
   onUpdateShot: (shotId: string, data: Record<string, unknown>) => void
-  onDeleteShot: (shotId: string) => void
+  onDeleteShot: (shot: Shot) => void
 }) {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState<string | null>(null)
 
   return (
     <div className="mb-5 rounded-md border border-border-dim bg-surface-2">
-      <div className="flex items-center gap-3 border-b border-border-dim px-4 py-2.5">
-        <MonoChip color={SMPTE.white}>SC {scene.number}</MonoChip>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-dim px-4 py-2.5">
+        <MonoChip color={SMPTE.white}>{t("common.sceneShort")} {scene.number}</MonoChip>
         <span className="font-display text-xs font-semibold">{scene.title}</span>
         <span className="text-[11px] text-muted">
-          {scene.location?.name ?? "No location"} · {enumLabel(scene.daylight)}
+          {scene.location?.name ?? t("shotlist.noLocation")} · {enumLabel(scene.daylight)}
           {scene.estimatedDuration ? ` · ~${scene.estimatedDuration} min` : ""}
         </span>
         <div className="ml-auto flex items-center gap-2">
           <StatusBadge status={SHOT_STATUS[scene.status]} />
-          <button className="cursor-pointer text-muted hover:text-text" onClick={onAddShot} title="Add shot">
+          <IconButton label={t("shotlist.addShotTo", { n: scene.number })} onClick={onAddShot}>
             <Plus size={14} />
-          </button>
+          </IconButton>
         </div>
       </div>
 
       {scene.shots.length === 0 ? (
-        <p className="px-4 py-4 text-center text-[11px] text-faint">No shots in this scene.</p>
+        <p className="px-4 py-4 text-center text-[11px] text-muted">{t("shotlist.noShots")}</p>
       ) : view === "table" ? (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[880px] text-xs">
             <thead>
               <tr className="border-b border-border-dim text-left">
-                {["", "Shot", "Size", "Lens", "Movement", "Description", "People", "Equipment", "Status", ""].map((h, i) => (
-                  <th key={i} className="font-mono px-3 py-2 text-[9px] font-medium uppercase tracking-[0.12em] text-muted">
-                    {h}
+                {[t("shotlist.col.details"), t("shotlist.col.shot"), t("shotlist.col.size"), t("shotlist.col.lens"), t("shotlist.col.movement"), t("shotlist.col.description"), t("shotlist.col.people"), t("shotlist.col.equipment"), t("shotlist.col.status"), t("common.actions")].map((h, i) => (
+                  <th key={i} scope="col" className="font-mono px-3 py-2 text-[9px] font-medium uppercase tracking-[0.12em] text-muted">
+                    {i === 0 || i === 9 ? <span className="sr-only">{h}</span> : h}
                   </th>
                 ))}
               </tr>
@@ -276,7 +323,7 @@ function SceneBlock({
                   expanded={expanded === shot.id}
                   toggle={() => setExpanded(expanded === shot.id ? null : shot.id)}
                   onUpdate={(data) => onUpdateShot(shot.id, data)}
-                  onDelete={() => onDeleteShot(shot.id)}
+                  onDelete={() => onDeleteShot(shot)}
                 />
               ))}
             </tbody>
@@ -286,9 +333,14 @@ function SceneBlock({
         <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
           {scene.shots.map((shot) => (
             <div key={shot.id} className="rounded-md border border-border bg-surface p-4">
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex items-center justify-between gap-2">
                 <MonoChip color={SMPTE.cyan}>{shot.shotNumber}</MonoChip>
-                <StatusBadge status={SHOT_STATUS[shot.status]} />
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={SHOT_STATUS[shot.status]} />
+                  <IconButton label={t("shotlist.deleteShot", { name: shot.shotNumber })} className="hover:!text-smpte-red" onClick={() => onDeleteShot(shot)}>
+                    <Trash2 size={12} />
+                  </IconButton>
+                </div>
               </div>
               <p className="font-display mb-1 text-xs font-semibold">{shot.shotName}</p>
               <p className="mb-3 line-clamp-3 text-[11px] leading-relaxed text-muted">
@@ -306,6 +358,12 @@ function SceneBlock({
                   {shot.people.map((p) => <Avatar key={p.person.id} name={p.person.name} />)}
                 </div>
               ) : null}
+              <Link
+                href={`/projects/${projectId}/slate/${shot.id}`}
+                className="font-mono mt-3 inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-smpte-green hover:underline"
+              >
+                <Clapperboard size={11} aria-hidden="true" /> {t("slate.title")}
+              </Link>
             </div>
           ))}
         </div>
@@ -315,7 +373,7 @@ function SceneBlock({
 }
 
 const inlineSelect =
-  "cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-xs text-text hover:border-border focus:border-smpte-cyan/60 focus:outline-none"
+  "cursor-pointer rounded-[2px] border border-transparent bg-transparent px-1 py-0.5 text-xs text-text hover:border-border focus:border-smpte-cyan"
 
 function ShotRow({
   shot, projectId, expanded, toggle, onUpdate, onDelete,
@@ -327,6 +385,7 @@ function ShotRow({
   onUpdate: (data: Record<string, unknown>) => void
   onDelete: () => void
 }) {
+  const { t } = useI18n()
   const [desc, setDesc] = useState<string | null>(null)
   const [lens, setLens] = useState<string | null>(null)
 
@@ -334,9 +393,13 @@ function ShotRow({
     <>
       <tr className="border-b border-border-dim/60 align-middle hover:bg-surface">
         <td className="w-6 px-3 py-2">
-          <button className="cursor-pointer text-muted hover:text-text" onClick={toggle}>
+          <IconButton
+            label={t(expanded ? "shotlist.collapse" : "shotlist.expand", { name: shot.shotNumber })}
+            aria-expanded={expanded}
+            onClick={toggle}
+          >
             {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </button>
+          </IconButton>
         </td>
         <td className="px-3 py-2">
           <span className="font-mono text-[11px] font-medium" style={{ color: SMPTE.cyan }}>
@@ -345,6 +408,7 @@ function ShotRow({
         </td>
         <td className="px-3 py-2">
           <select
+            aria-label={t("shotlist.frameSizeOf", { name: shot.shotNumber })}
             className={`font-mono ${inlineSelect}`}
             value={shot.frameSize ?? ""}
             onChange={(e) => onUpdate({ frameSize: e.target.value || null })}
@@ -355,6 +419,7 @@ function ShotRow({
         </td>
         <td className="px-3 py-2">
           <input
+            aria-label={t("shotlist.lensOf", { name: shot.shotNumber })}
             className={`font-mono w-20 ${inlineSelect}`}
             value={lens ?? shot.lensSize ?? ""}
             placeholder="—"
@@ -375,7 +440,7 @@ function ShotRow({
         </td>
         <td className="px-3 py-2">
           <div className="flex gap-1">
-            {shot.people.length ? shot.people.map((p) => <Avatar key={p.person.id} name={p.person.name} />) : <span className="text-faint">—</span>}
+            {shot.people.length ? shot.people.map((p) => <Avatar key={p.person.id} name={p.person.name} />) : <span className="text-muted">—</span>}
           </div>
         </td>
         <td className="px-3 py-2 text-[10px] text-muted">
@@ -383,6 +448,7 @@ function ShotRow({
         </td>
         <td className="px-3 py-2">
           <select
+            aria-label={t("shotlist.statusOf", { name: shot.shotNumber })}
             className={inlineSelect}
             value={shot.status}
             onChange={(e) => onUpdate({ status: e.target.value, filmed: e.target.value === "FILMED" || e.target.value === "APPROVED" })}
@@ -392,9 +458,9 @@ function ShotRow({
           </select>
         </td>
         <td className="px-3 py-2">
-          <button className="cursor-pointer text-faint hover:text-smpte-red" onClick={onDelete} title="Delete shot">
+          <IconButton label={t("shotlist.deleteShot", { name: shot.shotNumber })} className="hover:!text-smpte-red" onClick={onDelete}>
             <Trash2 size={12} />
-          </button>
+          </IconButton>
         </td>
       </tr>
       {expanded ? (
@@ -402,7 +468,7 @@ function ShotRow({
           <td colSpan={10} className="px-6 py-4">
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <div>
-                <SectionLabel label="Description" />
+                <SectionLabel label={t("field.description")} />
                 <Textarea
                   value={desc ?? fromRichText(shot.description)}
                   onChange={(e) => setDesc(e.target.value)}
@@ -412,22 +478,23 @@ function ShotRow({
                     }
                     setDesc(null)
                   }}
-                  placeholder="What happens in this shot…"
+                  aria-label={t("field.description")}
+                  placeholder={t("shotlist.descPlaceholder")}
                 />
               </div>
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <SectionLabel label="Production" color={SMPTE.yellow} />
+                  <SectionLabel label={t("shotlist.production")} color={SMPTE.yellow} />
                   <Link
                     href={`/projects/${projectId}/slate/${shot.id}`}
                     className="font-mono flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-smpte-green hover:underline"
                   >
-                    <Clapperboard size={11} /> Slate
+                    <Clapperboard size={11} aria-hidden="true" /> {t("slate.title")}
                   </Link>
                 </div>
                 <div className="flex flex-wrap items-center gap-4 text-xs">
                   <label className="flex items-center gap-2">
-                    <span className="text-muted">Est. duration (s)</span>
+                    <span className="text-muted">{t("shotlist.estDuration")}</span>
                     <input
                       type="number"
                       className={`font-mono w-16 ${inlineSelect} border-border`}
@@ -439,7 +506,7 @@ function ShotRow({
                     />
                   </label>
                   <label className="flex items-center gap-2">
-                    <span className="text-muted">Takes</span>
+                    <span className="text-muted">{t("shotlist.takes")}</span>
                     <input
                       type="number"
                       className={`font-mono w-14 ${inlineSelect} border-border`}
@@ -451,7 +518,7 @@ function ShotRow({
                     />
                   </label>
                   <label className="flex items-center gap-2">
-                    <span className="text-muted">Selected take</span>
+                    <span className="text-muted">{t("shotlist.selectedTake")}</span>
                     <input
                       type="number"
                       className={`font-mono w-14 ${inlineSelect} border-border`}
@@ -490,6 +557,7 @@ function CreateModals({
   close: () => void
   onDone: () => void
 }) {
+  const { t } = useI18n()
   const [error, setError] = useState<string | null>(null)
   const opts = {
     onSuccess: () => { onDone(); close(); setError(null) },
@@ -512,7 +580,7 @@ function CreateModals({
   if (!modal) return null
   return (
     <Modal
-      title={modal.kind === "act" ? "New act" : modal.kind === "scene" ? "New scene" : `New shot — Scene ${modal.scene.number}`}
+      title={modal.kind === "act" ? t("shotlist.newAct") : modal.kind === "scene" ? t("shotlist.newScene") : t("shotlist.newShot", { n: modal.scene.number })}
       open
       onClose={() => { close(); reset() }}
     >
@@ -539,29 +607,29 @@ function CreateModals({
           reset()
         }}
       >
-        <Field label={modal.kind === "act" ? "Act number" : modal.kind === "scene" ? "Scene number (e.g. 1A)" : "Shot number (e.g. 1A-01)"}>
+        <Field label={modal.kind === "act" ? t("shotlist.actNumber") : modal.kind === "scene" ? t("shotlist.sceneNumber") : t("shotlist.shotNumber")}>
           <Input
             value={num}
             onChange={(e) => setNum(e.target.value)}
             required={modal.kind !== "shot"}
             type={modal.kind === "act" ? "number" : "text"}
-            placeholder={modal.kind === "shot" ? "auto" : ""}
+            placeholder={modal.kind === "shot" ? t("shotlist.auto") : ""}
             autoFocus
           />
         </Field>
-        <Field label={modal.kind === "shot" ? "Shot name" : "Title"}>
+        <Field label={modal.kind === "shot" ? t("shotlist.shotName") : t("field.title")}>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} required={modal.kind !== "act"} />
         </Field>
         {modal.kind === "scene" ? (
           <>
-            <Field label="Daylight">
+            <Field label={t("shotlist.daylight")}>
               <Select value={daylight} onChange={(e) => setDaylight(e.target.value)}>
                 {DAYLIGHTS.map((d) => <option key={d} value={d}>{enumLabel(d)}</option>)}
               </Select>
             </Field>
-            <Field label="Location">
+            <Field label={t("shotlist.location")}>
               <Select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
-                <option value="">No location</option>
+                <option value="">{t("shotlist.noLocation")}</option>
                 {locations.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </Select>
             </Field>
@@ -569,20 +637,20 @@ function CreateModals({
         ) : null}
         {modal.kind === "shot" ? (
           <>
-            <Field label="Frame size">
+            <Field label={t("shotlist.frameSize")}>
               <Select value={frameSize} onChange={(e) => setFrameSize(e.target.value)}>
                 <option value="">—</option>
                 {FRAME_SIZES.map((f) => <option key={f} value={f}>{f}</option>)}
               </Select>
             </Field>
-            <Field label="Description">
+            <Field label={t("field.description")}>
               <Textarea value={desc} onChange={(e) => setDesc(e.target.value)} />
             </Field>
           </>
         ) : null}
         <ErrorNote message={error} />
         <Button type="submit" className="w-full" disabled={createAct.isPending || createScene.isPending || createShot.isPending}>
-          Create
+          {t("common.create")}
         </Button>
       </form>
     </Modal>

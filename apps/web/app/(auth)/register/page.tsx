@@ -5,9 +5,12 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { supabase } from "@/lib/supabase"
 import { Button, Card, Field, Input, ErrorNote } from "@/components/ui"
+import { useDocumentTitle, useI18n } from "@/lib/i18n"
 
 export default function RegisterPage() {
   const router = useRouter()
+  const { t } = useI18n()
+  useDocumentTitle(t("auth.createAccount"))
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -30,26 +33,26 @@ export default function RegisterPage() {
 
   return (
     <Card>
-      <h1 className="font-display mb-5 text-center text-sm font-bold uppercase tracking-[0.2em]">Create account</h1>
+      <h1 className="font-display mb-5 text-center text-sm font-bold uppercase tracking-[0.2em]">{t("auth.createAccount")}</h1>
       <form onSubmit={onSubmit} className="space-y-4">
-        <Field label="Name">
+        <Field label={t("field.name")}>
           <Input value={name} onChange={(e) => setName(e.target.value)} required autoFocus placeholder="Ana Riera" />
         </Field>
-        <Field label="Email">
+        <Field label={t("auth.email")}>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="you@production.co" />
         </Field>
-        <Field label="Password">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder="At least 8 characters" />
+        <Field label={t("auth.password")}>
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder={t("auth.passwordHint")} />
         </Field>
         <ErrorNote message={error} />
         <Button type="submit" disabled={loading} className="w-full">
-          {loading ? "Creating…" : "Create account"}
+          {loading ? t("common.creating") : t("auth.createAccount")}
         </Button>
       </form>
       <p className="mt-5 text-center text-xs text-muted">
-        Already registered?{" "}
+        {t("auth.already")}{" "}
         <Link href="/login" className="text-smpte-cyan hover:underline">
-          Sign in
+          {t("auth.signIn")}
         </Link>
       </p>
     </Card>

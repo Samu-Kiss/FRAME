@@ -1,66 +1,52 @@
 "use client"
 
-import { createContext, useContext, useEffect, useState } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react"
 import { trpc } from "@/lib/trpc"
+import {
+  type Lang, type Vars, setCurrentLang, translate, translatePlural, formatDate, formatMoney, formatNumber,
+} from "@/lib/i18n-core"
 
-export type Lang = "EN" | "ES"
+export type { Lang } from "@/lib/i18n-core"
+export {
+  formatDate, formatMoney, formatNumber, formatTime, translate, translatePlural, getLang,
+  DATE_TIME_SHORT, DATE_LONG_UTC, DATE_SHORT_UTC,
+} from "@/lib/i18n-core"
 
-// Flat key → { EN, ES } dictionary. Keys are dot-namespaced by area.
-// Only chrome/navigation and shared labels are translated for the MVP+
-// pass; domain data (shot descriptions, names) stays as entered.
-const DICT: Record<string, { EN: string; ES: string }> = {
-  // nav
-  "nav.dashboard": { EN: "Dashboard", ES: "Panel" },
-  "nav.script": { EN: "Script", ES: "Guión" },
-  "nav.shotlist": { EN: "Shotlist", ES: "Shotlist" },
-  "nav.moodboard": { EN: "Moodboard", ES: "Moodboard" },
-  "nav.people": { EN: "People & Tasks", ES: "Personas y Tareas" },
-  "nav.locations": { EN: "Locations", ES: "Locaciones" },
-  "nav.props": { EN: "Props", ES: "Utilería" },
-  "nav.styling": { EN: "Styling", ES: "Vestuario" },
-  "nav.equipment": { EN: "Equipment", ES: "Equipo" },
-  "nav.schedule": { EN: "Production Days", ES: "Días de Rodaje" },
-  "nav.budget": { EN: "Budget", ES: "Presupuesto" },
-  "nav.exports": { EN: "Exports", ES: "Exportaciones" },
-  "nav.changelog": { EN: "Changelog", ES: "Historial" },
-  "nav.settings": { EN: "Team & Settings", ES: "Equipo y Ajustes" },
-  // common
-  "common.signOut": { EN: "Sign out", ES: "Cerrar sesión" },
-  "common.notifications": { EN: "Notifications", ES: "Notificaciones" },
-  "common.markAllRead": { EN: "Mark all read", ES: "Marcar todo leído" },
-  "common.caughtUp": { EN: "You're all caught up.", ES: "Estás al día." },
-  "common.newProject": { EN: "New project", ES: "Nuevo proyecto" },
-  "common.projects": { EN: "Projects", ES: "Proyectos" },
-  "common.create": { EN: "Create", ES: "Crear" },
-  "common.cancel": { EN: "Cancel", ES: "Cancelar" },
-  "common.save": { EN: "Save", ES: "Guardar" },
-  "common.delete": { EN: "Delete", ES: "Eliminar" },
-  "common.language": { EN: "Language", ES: "Idioma" },
-  // dashboard
-  "dash.shotsFilmed": { EN: "Shots filmed", ES: "Shots filmados" },
-  "dash.totalShots": { EN: "Total shots", ES: "Shots totales" },
-  "dash.scenes": { EN: "Scenes", ES: "Escenas" },
-  "dash.openTasks": { EN: "Open tasks", ES: "Tareas abiertas" },
-  "dash.nextDay": { EN: "Next shoot day", ES: "Próximo día" },
-  "dash.recentActivity": { EN: "Recent activity", ES: "Actividad reciente" },
-  // comments
-  "comments.discussion": { EN: "Discussion", ES: "Discusión" },
-  "comments.placeholder": { EN: "Add a comment… @name to mention", ES: "Añade un comentario… @nombre para mencionar" },
-  "comments.empty": { EN: "No comments yet. Use @name to mention someone.", ES: "Sin comentarios. Usa @nombre para mencionar." },
-}
+// Dictionary lives in lib/dict.ts (flat dot-namespaced keys → { EN, ES }).
+// Domain data (shot descriptions, names) stays as entered.
 
 interface I18nCtx {
   lang: Lang
   setLang: (l: Lang) => void
-  t: (key: keyof typeof DICT | string) => string
+  /** translate a key, with optional {var} interpolation */
+  t: (key: string, vars?: Vars) => string
+  /** plural-aware translate: uses `${key}.one` / `${key}.other`, {count} is filled in */
+  tp: (key: string, count: number, vars?: Vars) => string
+  /** Intl date formatting in the current language */
+  fmtDate: (d: Date | string | number, opts?: Intl.DateTimeFormatOptions) => string
+  /** Intl currency formatting in the current language (USD by default) */
+  fmtMoney: (n: number, currency?: string) => string
+  fmtNumber: (n: number) => string
 }
 
-const Ctx = createContext<I18nCtx>({ lang: "EN", setLang: () => {}, t: (k) => String(k) })
+const Ctx = createContext<I18nCtx>({
+  lang: "EN",
+  setLang: () => {},
+  t: (k, v) => translate(k, v, "EN"),
+  tp: (k, n, v) => translatePlural(k, n, v, "EN"),
+  fmtDate: (d, o) => formatDate(d, "EN", o),
+  fmtMoney: (n, c) => formatMoney(n, "EN", c),
+  fmtNumber: (n) => formatNumber(n, "EN"),
+})
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>("EN")
   const me = trpc.me.useQuery()
   const setLanguage = trpc.setLanguage.useMutation()
+
+  // Keep the module-level language (used by parseApiError, theme labels…)
+  // in step before children render.
+  setCurrentLang(lang)
 
   // hydrate from localStorage first (instant), then reconcile with the server
   useEffect(() => {
@@ -73,17 +59,44 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     }
   }, [me.data]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const setLang = (l: Lang) => {
-    setLangState(l)
-    window.localStorage.setItem("frame-lang", l)
-    setLanguage.mutate({ language: l })
-  }
+  // <html lang> follows the UI language (screen readers, hyphenation, spellcheck)
+  useEffect(() => {
+    document.documentElement.lang = lang === "ES" ? "es" : "en"
+  }, [lang])
 
-  const t = (key: string) => DICT[key]?.[lang] ?? DICT[key]?.EN ?? key
+  const setLang = useCallback(
+    (l: Lang) => {
+      setLangState(l)
+      window.localStorage.setItem("frame-lang", l)
+      setLanguage.mutate({ language: l })
+    },
+    [setLanguage]
+  )
 
-  return <Ctx.Provider value={{ lang, setLang, t }}>{children}</Ctx.Provider>
+  const value = useMemo<I18nCtx>(
+    () => ({
+      lang,
+      setLang,
+      t: (key, vars) => translate(key, vars, lang),
+      tp: (key, count, vars) => translatePlural(key, count, vars, lang),
+      fmtDate: (d, opts) => formatDate(d, lang, opts),
+      fmtMoney: (n, currency) => formatMoney(n, lang, currency),
+      fmtNumber: (n) => formatNumber(n, lang),
+    }),
+    [lang, setLang]
+  )
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 
 export function useI18n() {
   return useContext(Ctx)
+}
+
+/** Sets document.title to "part · part · FRAME" while mounted. */
+export function useDocumentTitle(...parts: (string | null | undefined | false)[]) {
+  const title = [...parts.filter(Boolean), "FRAME"].join(" · ")
+  useEffect(() => {
+    document.title = title
+  }, [title])
 }

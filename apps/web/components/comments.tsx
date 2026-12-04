@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { MessageSquare, Trash2, Send } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
-import { Avatar, Button, ErrorNote, SectionLabel } from "@/components/ui"
+import { Avatar, Button, ErrorNote, IconButton, SectionLabel, revealOnHover, useConfirm } from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
 import { SMPTE } from "@/lib/theme"
 
@@ -33,7 +33,8 @@ export function CommentThread({
   entityId: string
 }) {
   const utils = trpc.useUtils()
-  const { t } = useI18n()
+  const { t, fmtDate } = useI18n()
+  const confirm = useConfirm()
   const comments = trpc.comments.list.useQuery({ projectId, entityType, entityId })
   const project = trpc.project.get.useQuery({ projectId })
   const [body, setBody] = useState("")
@@ -60,8 +61,8 @@ export function CommentThread({
 
       <div className="space-y-3">
         {list.length === 0 ? (
-          <p className="flex items-center gap-2 py-1 text-[11px] text-faint">
-            <MessageSquare size={12} /> {t("comments.empty")}
+          <p className="flex items-center gap-2 py-1 text-[11px] text-muted">
+            <MessageSquare size={12} aria-hidden="true" /> {t("comments.empty")}
           </p>
         ) : (
           list.map((c) => (
@@ -71,16 +72,20 @@ export function CommentThread({
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <span className="font-display text-[11px] font-semibold">{c.user.name}</span>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-[9px] text-faint">
-                      {new Date(c.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    <span className="font-mono text-[9px] text-muted">
+                      {fmtDate(c.createdAt)}
                     </span>
-                    <button
-                      className="cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
-                      onClick={() => remove.mutate({ projectId, commentId: c.id })}
-                      title="Delete"
+                    <IconButton
+                      label={t("comments.delete")}
+                      className={`hover:!text-smpte-red ${revealOnHover}`}
+                      onClick={async () => {
+                        if (await confirm({ title: t("comments.confirmDelete"), message: t("confirm.irreversible") })) {
+                          remove.mutate({ projectId, commentId: c.id })
+                        }
+                      }}
                     >
                       <Trash2 size={11} />
-                    </button>
+                    </IconButton>
                   </div>
                 </div>
                 <p className="whitespace-pre-wrap text-xs leading-relaxed text-text/90">
@@ -105,7 +110,8 @@ export function CommentThread({
           onChange={(e) => setBody(e.target.value)}
           placeholder={t("comments.placeholder")}
           rows={2}
-          className="min-h-10 flex-1 rounded-[3px] border border-border bg-surface-2 px-3 py-2 text-xs text-text placeholder:text-faint focus:border-smpte-cyan/60 focus:outline-none"
+          aria-label={t("comments.label")}
+          className="min-h-10 flex-1 rounded-[3px] border border-border bg-surface-2 px-3 py-2 text-xs text-text placeholder:text-muted focus:border-smpte-cyan"
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
@@ -114,7 +120,8 @@ export function CommentThread({
           }}
         />
         <Button type="submit" disabled={create.isPending || !body.trim()} className="!px-3 !py-2">
-          <Send size={13} />
+          <Send size={13} aria-hidden="true" />
+          <span className="sr-only">{t("comments.send")}</span>
         </Button>
       </form>
       <ErrorNote message={error} />
