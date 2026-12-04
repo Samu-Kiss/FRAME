@@ -1,13 +1,16 @@
 "use client"
 
-import { use, useMemo, useState } from "react"
+import { use, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Download, Plus, Trash2 } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { ArrowLeft, Download, Pencil, Plus, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Button, Card, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, Avatar, revealOnHover, useConfirm,
+  Button, Card, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, Avatar, Textarea,
+  revealOnHover, useConfirm,
 } from "@/components/ui"
+import { PastBadge, isPastDay } from "@/components/past-badge"
 import { DATE_LONG_UTC, useI18n } from "@/lib/i18n"
 import { CommentThread } from "@/components/comments"
 import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
@@ -27,16 +30,25 @@ function useDay(projectId: string, dayId: string) {
 export default function ProductionDayPage({ params }: { params: Promise<{ id: string; dayId: string }> }) {
   const { id: projectId, dayId } = use(params)
   const utils = trpc.useUtils()
-  const { t, fmtDate } = useI18n()
+  const { t, tp, fmtDate } = useI18n()
   const confirm = useConfirm()
   const day = useDay(projectId, dayId)
   const [error, setError] = useState<string | null>(null)
   const [blockModal, setBlockModal] = useState(false)
+  const [editingBlock, setEditingBlock] = useState<Block | null>(null)
+  const router = useRouter()
 
   const invalidate = () => utils.productionDay.get.invalidate({ projectId, productionDayId: dayId })
   const onError = (e: unknown) => setError(parseApiError(e))
   const updateDay = trpc.productionDay.update.useMutation({ onSuccess: invalidate, onError })
   const deleteBlock = trpc.productionDay.deleteBlock.useMutation({ onSuccess: invalidate, onError })
+  const deleteDay = trpc.productionDay.delete.useMutation({
+    onSuccess: () => {
+      utils.productionDay.list.invalidate({ projectId })
+      router.push(`/projects/${projectId}/schedule`)
+    },
+    onError,
+  })
   const requestExport = useExport({ projectId, onError: setError })
 
   // Group parallel blocks — they render as side-by-side columns (§4.13)
@@ -64,8 +76,9 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-lg font-bold uppercase tracking-[0.12em]">
+          <h1 className="font-display flex flex-wrap items-center gap-3 text-lg font-bold uppercase tracking-[0.12em]">
             {fmtDate(d.date, DATE_LONG_UTC)}
+            {isPastDay(d.date) ? <PastBadge /> : null}
           </h1>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <MonoChip color={SMPTE.yellow}>{t("schedule.generalCall")} {d.generalCallTime}</MonoChip>
@@ -82,6 +95,22 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="danger"
+            disabled={deleteDay.isPending}
+            onClick={async () => {
+              const ok = await confirm({
+                title: t("schedule.confirmDeleteDay", { date: fmtDate(d.date, DATE_LONG_UTC) }),
+                message: t("schedule.confirmDeleteDayMsg", {
+                  blocks: tp("count.blocks", d.scheduleBlocks.length),
+                  calls: tp("count.calls", d.crewCalls.length + d.talentCalls.length),
+                }),
+              })
+              if (ok) deleteDay.mutate({ projectId, productionDayId: dayId })
+            }}
+          >
+            <span className="flex items-center gap-1.5"><Trash2 size={12} aria-hidden="true" /> {t("schedule.deleteDay")}</span>
+          </Button>
           <Button variant="ghost" onClick={() => setBlockModal(true)}>
             <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("schedule.block")}</span>
           </Button>
@@ -136,17 +165,25 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
                               <p className="text-xs font-medium" style={{ color: style.text }}>
                                 {block.label}
                               </p>
+                              <div className={`flex shrink-0 items-center gap-1 ${revealOnHover}`}>
+                              <IconButton
+                                label={t("schedule.editBlock", { name: block.label })}
+                                onClick={() => setEditingBlock(block)}
+                              >
+                                <Pencil size={11} aria-hidden="true" />
+                              </IconButton>
                               <IconButton
                                 label={t("schedule.deleteBlock", { name: block.label })}
-                                className={`shrink-0 hover:!text-smpte-red ${revealOnHover}`}
+                                className="hover:!text-smpte-red"
                                 onClick={async () => {
                                   if (await confirm({ title: t("schedule.confirmDeleteBlock", { name: block.label }), message: t("confirm.irreversible") })) {
                                     deleteBlock.mutate({ projectId, blockId: block.id })
                                   }
                                 }}
                               >
-                                <Trash2 size={11} />
+                                <Trash2 size={11} aria-hidden="true" />
                               </IconButton>
+                              </div>
                             </div>
                             <p className="mt-0.5 text-[10px] text-muted">
                               {enumLabel(block.type)}
@@ -228,52 +265,82 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
         <CommentThread projectId={projectId} entityType="ProductionDay" entityId={dayId} />
       </div>
 
-      <NewBlockModal
+      <BlockModal
         projectId={projectId}
         dayId={dayId}
-        open={blockModal}
-        close={() => setBlockModal(false)}
+        open={blockModal || !!editingBlock}
+        block={editingBlock}
+        close={() => { setBlockModal(false); setEditingBlock(null) }}
         onDone={invalidate}
       />
     </div>
   )
 }
 
-function NewBlockModal({
-  projectId, dayId, open, close, onDone,
+const EMPTY_BLOCK = {
+  startTime: "08:00", endTime: "09:00", type: "SHOOTING", label: "", parallel: false, parallelGroupId: "", notes: "",
+}
+
+/** Create a schedule block, or edit `block` when given. */
+function BlockModal({
+  projectId, dayId, open, block, close, onDone,
 }: {
   projectId: string
   dayId: string
   open: boolean
+  block: Block | null
   close: () => void
   onDone: () => void
 }) {
   const { t } = useI18n()
   const [error, setError] = useState<string | null>(null)
-  const [form, setForm] = useState({
-    startTime: "08:00", endTime: "09:00", type: "SHOOTING", label: "", parallel: false, parallelGroupId: "",
-  })
-  const create = trpc.productionDay.createBlock.useMutation({
+  const [form, setForm] = useState(EMPTY_BLOCK)
+  useEffect(() => {
+    if (!open) return
+    setError(null)
+    setForm(
+      block
+        ? {
+            startTime: block.startTime,
+            endTime: block.endTime,
+            type: block.type,
+            label: block.label,
+            parallel: block.parallel,
+            parallelGroupId: block.parallelGroupId ?? "",
+            notes: block.notes ?? "",
+          }
+        : EMPTY_BLOCK
+    )
+  }, [open, block])
+  const opts = {
     onSuccess: () => { onDone(); close(); setError(null) },
-    onError: (e) => setError(parseApiError(e)),
-  })
+    onError: (e: unknown) => setError(parseApiError(e)),
+  }
+  const create = trpc.productionDay.createBlock.useMutation(opts)
+  const update = trpc.productionDay.updateBlock.useMutation(opts)
+  const pending = create.isPending || update.isPending
 
   return (
-    <Modal title={t("schedule.newBlockTitle")} open={open} onClose={close}>
+    <Modal
+      title={block ? t("schedule.editBlock", { name: block.label }) : t("schedule.newBlockTitle")}
+      open={open}
+      onClose={close}
+    >
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault()
-          create.mutate({
-            projectId,
-            productionDayId: dayId,
+          const data = {
             startTime: form.startTime,
             endTime: form.endTime,
             type: form.type as never,
             label: form.label,
             parallel: form.parallel,
             parallelGroupId: form.parallel ? form.parallelGroupId || `grp-${form.startTime}` : null,
-          })
+            notes: form.notes || null,
+          }
+          if (block) update.mutate({ projectId, blockId: block.id, data })
+          else create.mutate({ projectId, productionDayId: dayId, ...data })
         }}
       >
         <Field label={t("field.label")}>
@@ -305,8 +372,13 @@ function NewBlockModal({
             />
           </Field>
         ) : null}
+        <Field label={t("field.notes")}>
+          <Textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+        </Field>
         <ErrorNote message={error} />
-        <Button type="submit" disabled={create.isPending} className="w-full">{t("schedule.addBlock")}</Button>
+        <Button type="submit" disabled={pending} className="w-full">
+          {pending ? t("common.saving") : block ? t("common.saveChanges") : t("schedule.addBlock")}
+        </Button>
       </form>
     </Modal>
   )

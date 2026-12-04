@@ -5,9 +5,11 @@ import { Trash2, UserPlus } from "lucide-react"
 import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Avatar, Button, ErrorNote, Field, Input, Modal, MonoChip, Select, StatusBadge, Textarea,
+  Avatar, Button, ErrorNote, Field, IconButton, Input, Modal, MonoChip, Select, StatusBadge, Textarea,
+  revealOnHover, useConfirm,
 } from "@/components/ui"
-import { TASK_PRIORITY, TASK_STATUS, SMPTE, enumLabel } from "@/lib/theme"
+import { DATE_SHORT_UTC, formatDate, useI18n } from "@/lib/i18n"
+import { GREY, TASK_PRIORITY, TASK_STATUS, SMPTE, enumLabel } from "@/lib/theme"
 import { toRichText, fromRichText } from "@/lib/richtext"
 
 export type TaskItem = RouterOutputs["tasks"]["list"][number]
@@ -38,8 +40,9 @@ export function isOverdue(dueDate: string | Date, now: Date = new Date()): boole
   return dueDateKey(dueDate) < localTodayKey(now)
 }
 
+/** Calendar due date in the UI language, e.g. "Mar 5" / "5 mar". */
 export function formatDueDate(dueDate: string | Date): string {
-  return new Date(dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+  return formatDate(dueDate, undefined, DATE_SHORT_UTC)
 }
 
 /* ── Kanban board (shared by the person profile and the project-wide view) ── */
@@ -56,6 +59,8 @@ export function TaskBoard({
   onError: (message: string) => void
 }) {
   const utils = trpc.useUtils()
+  const { t: tr } = useI18n()
+  const confirm = useConfirm()
   const invalidate = () => {
     utils.tasks.list.invalidate()
     utils.persons.list.invalidate({ projectId })
@@ -85,13 +90,19 @@ export function TaskBoard({
                 <div key={t.id} className="group rounded-[3px] border border-border bg-surface p-3">
                   <div className="mb-1.5 flex items-start justify-between gap-2">
                     <p className="text-xs font-medium leading-snug">{t.title}</p>
-                    <button
-                      className="shrink-0 cursor-pointer text-faint opacity-0 transition-opacity hover:text-smpte-red group-hover:opacity-100"
-                      onClick={() => deleteTask.mutate({ projectId, taskId: t.id })}
-                      title="Delete task"
+                    <IconButton
+                      label={tr("tasks.delete", { name: t.title })}
+                      className={`shrink-0 hover:!text-smpte-red ${revealOnHover}`}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: tr("tasks.confirmDelete", { name: t.title }),
+                          message: tr("confirm.irreversible"),
+                        })
+                        if (ok) deleteTask.mutate({ projectId, taskId: t.id })
+                      }}
                     >
-                      <Trash2 size={11} />
-                    </button>
+                      <Trash2 size={11} aria-hidden="true" />
+                    </IconButton>
                   </div>
                   {fromRichText(t.description) ? (
                     <p className="mb-2 line-clamp-2 text-[10px] leading-relaxed text-muted">
@@ -99,13 +110,15 @@ export function TaskBoard({
                     </p>
                   ) : null}
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <MonoChip color={TASK_PRIORITY[t.priority]!.color}>{t.priority}</MonoChip>
+                    <MonoChip color={TASK_PRIORITY[t.priority]!.color}>{TASK_PRIORITY[t.priority]!.label}</MonoChip>
                     {t.dueDate ? (
-                      <MonoChip color={isOverdue(t.dueDate) && col !== "DONE" ? SMPTE.red : "#6B6B6B"}>
-                        {formatDueDate(t.dueDate)}
+                      <MonoChip color={isOverdue(t.dueDate) && col !== "DONE" ? SMPTE.red : GREY}>
+                        {isOverdue(t.dueDate) && col !== "DONE"
+                          ? tr("tasks.overdue", { date: formatDueDate(t.dueDate) })
+                          : tr("tasks.due", { date: formatDueDate(t.dueDate) })}
                       </MonoChip>
                     ) : null}
-                    {t.linkedEntityType ? <MonoChip color={SMPTE.cyan}>{t.linkedEntityType}</MonoChip> : null}
+                    {t.linkedEntityType ? <MonoChip color={SMPTE.cyan}>{enumLabel(t.linkedEntityType)}</MonoChip> : null}
                   </div>
                   {showOwner && t.person ? (
                     <div className="mt-2 flex items-center gap-1.5">
@@ -113,32 +126,33 @@ export function TaskBoard({
                       <span className="text-[10px] text-muted">{t.person.name}</span>
                     </div>
                   ) : null}
-                  <button
-                    type="button"
-                    className="mt-2 flex cursor-pointer items-center gap-1"
-                    title={
-                      t.assignees.length
-                        ? `Assigned: ${t.assignees.map((a) => a.person.name).join(", ")} — click to edit`
-                        : "Assign people to this task"
-                    }
-                    onClick={() => setEditingTask(t)}
-                  >
-                    {t.assignees.length ? (
-                      <>
-                        <span className="font-mono text-[8px] uppercase tracking-wider text-faint">→</span>
-                        {t.assignees.map((a) => (
-                          <Avatar key={a.person.id} name={a.person.name} size={16} />
-                        ))}
-                        <UserPlus size={11} className="ml-1 text-faint opacity-0 transition-opacity group-hover:opacity-100" />
-                      </>
-                    ) : (
-                      <span className="flex items-center gap-1 text-[9px] uppercase tracking-wider text-faint opacity-0 transition-opacity hover:text-text group-hover:opacity-100">
-                        <UserPlus size={11} /> Assign
-                      </span>
-                    )}
-                  </button>
+                  {t.assignees.length ? (
+                    <button
+                      type="button"
+                      className="mt-2 flex cursor-pointer items-center gap-1"
+                      aria-label={tr("tasks.editAssignees", { names: t.assignees.map((a) => a.person.name).join(", ") })}
+                      title={tr("tasks.editAssignees", { names: t.assignees.map((a) => a.person.name).join(", ") })}
+                      onClick={() => setEditingTask(t)}
+                    >
+                      <span aria-hidden="true" className="font-mono text-[8px] uppercase tracking-wider text-muted">→</span>
+                      {t.assignees.map((a) => (
+                        <Avatar key={a.person.id} name={a.person.name} size={16} />
+                      ))}
+                      <UserPlus size={11} aria-hidden="true" className={`ml-1 text-muted ${revealOnHover}`} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`mt-2 flex cursor-pointer items-center gap-1 text-[9px] uppercase tracking-wider text-muted hover:text-text ${revealOnHover}`}
+                      aria-label={tr("tasks.assignTo", { name: t.title })}
+                      onClick={() => setEditingTask(t)}
+                    >
+                      <UserPlus size={11} aria-hidden="true" /> {tr("tasks.assign")}
+                    </button>
+                  )}
                   <select
-                    className="mt-2 w-full cursor-pointer rounded-[2px] border border-border-dim bg-transparent px-1.5 py-1 text-[10px] text-muted focus:outline-none"
+                    aria-label={tr("tasks.statusOf", { name: t.title })}
+                    className="mt-2 w-full cursor-pointer rounded-[2px] border border-border-dim bg-transparent px-1.5 py-1 text-[10px] text-muted focus:border-smpte-cyan"
                     value={t.status}
                     onChange={(e) =>
                       updateTask.mutate({ projectId, taskId: t.id, data: { status: e.target.value as never } })
@@ -150,7 +164,7 @@ export function TaskBoard({
                   </select>
                 </div>
               ))}
-              {colTasks.length === 0 ? <p className="py-4 text-center text-[10px] text-faint">Empty</p> : null}
+              {colTasks.length === 0 ? <p className="py-4 text-center text-[10px] text-muted">{tr("tasks.columnEmpty")}</p> : null}
             </div>
           </div>
         )
@@ -172,6 +186,7 @@ function EditAssigneesModal({
   onClose: () => void
 }) {
   const utils = trpc.useUtils()
+  const { t } = useI18n()
   const persons = trpc.persons.list.useQuery({ projectId })
   const [error, setError] = useState<string | null>(null)
   const [assigneeIds, setAssigneeIds] = useState<string[]>(task.assignees.map((a) => a.person.id))
@@ -186,7 +201,7 @@ function EditAssigneesModal({
   })
 
   return (
-    <Modal title={`Assignees — ${task.title}`} open onClose={onClose}>
+    <Modal title={t("tasks.assigneesTitle", { name: task.title })} open onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -197,10 +212,10 @@ function EditAssigneesModal({
         {task.person ? (
           <p className="flex items-center gap-2 text-[11px] text-muted">
             <Avatar name={task.person.name} size={16} />
-            Owner: {task.person.name} — always sees this task on their board.
+            {t("tasks.ownerNote", { name: task.person.name })}
           </p>
         ) : null}
-        <Field label={`Assigned to (${assigneeIds.length} selected)`}>
+        <Field label={t("tasks.assignedTo", { count: assigneeIds.length })}>
           <div className="max-h-48 space-y-1 overflow-y-auto rounded-[3px] border border-border bg-surface-2 p-2.5">
             {(persons.data ?? [])
               .filter((pp) => pp.id !== task.person?.id)
@@ -219,14 +234,14 @@ function EditAssigneesModal({
                   />
                   <Avatar name={pp.name} size={16} />
                   {pp.name}
-                  <span className="text-faint">· {pp.role}</span>
+                  <span className="text-muted">· {pp.role}</span>
                 </label>
               ))}
           </div>
         </Field>
         <ErrorNote message={error} />
         <Button type="submit" disabled={update.isPending} className="w-full">
-          {update.isPending ? "Saving…" : "Save assignees"}
+          {update.isPending ? t("common.saving") : t("tasks.saveAssignees")}
         </Button>
       </form>
     </Modal>
@@ -249,6 +264,7 @@ export function NewTaskModal({
   fixedOwnerName?: string
 }) {
   const utils = trpc.useUtils()
+  const { t } = useI18n()
   const persons = trpc.persons.list.useQuery({ projectId }, { enabled: open })
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState({ title: "", description: "", priority: "MEDIUM", dueDate: "" })
@@ -272,7 +288,7 @@ export function NewTaskModal({
 
   return (
     <Modal
-      title={fixedOwnerName ? `New task — ${fixedOwnerName}` : "New task"}
+      title={fixedOwnerName ? t("tasks.newFor", { name: fixedOwnerName }) : t("tasks.new")}
       open={open}
       onClose={onClose}
     >
@@ -292,16 +308,16 @@ export function NewTaskModal({
           })
         }}
       >
-        <Field label="Title">
+        <Field label={t("field.title")}>
           <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required autoFocus />
         </Field>
-        <Field label="Description (optional)">
+        <Field label={t("field.descriptionOptional")}>
           <Textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </Field>
         {!fixedOwnerId ? (
-          <Field label="Owner (whose board it lives on)">
+          <Field label={t("tasks.owner")}>
             <Select value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
-              <option value="">— Unassigned —</option>
+              <option value="">{t("tasks.unassigned")}</option>
               {(persons.data ?? []).map((p) => (
                 <option key={p.id} value={p.id}>{p.name} · {p.role}</option>
               ))}
@@ -309,16 +325,16 @@ export function NewTaskModal({
           </Field>
         ) : null}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Priority">
+          <Field label={t("tasks.priority")}>
             <Select value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
-              {PRIORITIES.map((pr) => <option key={pr} value={pr}>{enumLabel(pr)}</option>)}
+              {PRIORITIES.map((pr) => <option key={pr} value={pr}>{TASK_PRIORITY[pr]!.label}</option>)}
             </Select>
           </Field>
-          <Field label="Due date">
+          <Field label={t("tasks.dueDate")}>
             <Input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} />
           </Field>
         </div>
-        <Field label={`Also assign to (${assigneeIds.length} selected)`}>
+        <Field label={t("tasks.alsoAssign", { count: assigneeIds.length })}>
           <div className="max-h-36 space-y-1 overflow-y-auto rounded-[3px] border border-border bg-surface-2 p-2.5">
             {(persons.data ?? [])
               .filter((pp) => pp.id !== effectiveOwner)
@@ -337,13 +353,15 @@ export function NewTaskModal({
                   />
                   <Avatar name={pp.name} size={16} />
                   {pp.name}
-                  <span className="text-faint">· {pp.role}</span>
+                  <span className="text-muted">· {pp.role}</span>
                 </label>
               ))}
           </div>
         </Field>
         <ErrorNote message={error} />
-        <Button type="submit" disabled={create.isPending} className="w-full">Create task</Button>
+        <Button type="submit" disabled={create.isPending} className="w-full">
+          {create.isPending ? t("common.creating") : t("tasks.create")}
+        </Button>
       </form>
     </Modal>
   )

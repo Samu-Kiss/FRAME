@@ -9,7 +9,10 @@ import {
   Avatar, Button, Card, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, SectionLabel, Select, useConfirm,
 } from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
-import { GREY, SMPTE } from "@/lib/theme"
+import { GREY, PROJECT_STATUS, SMPTE, enumLabel } from "@/lib/theme"
+
+const PROJECT_TYPES = ["COMMERCIAL", "MUSIC_VIDEO", "SHORT_FILM", "FEATURE_FILM", "DOCUMENTARY", "CONTENT", "OTHER"]
+const PROJECT_STATUSES = Object.keys(PROJECT_STATUS)
 
 const PERMISSION_KEYS: (keyof PermissionSet)[] = [
   "canEditScript", "canEditShotlist", "canEditCameraData", "canEditSchedule", "canEditPeople",
@@ -35,7 +38,10 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
     onError,
   })
   const removeMember = trpc.project.removeMember.useMutation({ onSuccess: invalidate, onError })
-  const archive = trpc.project.archive.useMutation({ onSuccess: invalidate, onError })
+  const archive = trpc.project.archive.useMutation({
+    onSuccess: () => { invalidate(); utils.project.list.invalidate() },
+    onError,
+  })
 
   if (!project.data) return <QueryState query={project} />
   const p = project.data
@@ -44,6 +50,8 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
   return (
     <div className="mx-auto max-w-3xl">
       <h1 className="font-display mb-6 text-lg font-bold uppercase tracking-[0.15em]">{t("nav.settings")}</h1>
+
+      <ProjectDetails key={p.id} project={p} canEdit={p.myPermissions.isAdmin} />
 
       <div className="mb-4 flex items-center justify-between">
         <SectionLabel label={`${t("settings.members")} · ${p.members.length}`} color={SMPTE.yellow} />
@@ -80,7 +88,7 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
                     }
                   }}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={13} aria-hidden="true" />
                 </IconButton>
               ) : null}
             </li>
@@ -92,7 +100,7 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
         <p className="mt-3 text-[11px] text-muted">{t("settings.granularNote")}</p>
       ) : null}
 
-      {p.myPermissions.isAdmin ? (
+      {p.myPermissions.isAdmin && p.status !== "ARCHIVED" ? (
         <div className="mt-10">
           <SectionLabel label={t("settings.danger")} color={SMPTE.red} />
           <Card className="flex flex-wrap items-center justify-between gap-3">
@@ -157,6 +165,99 @@ export default function SettingsPage({ params }: { params: Promise<{ id: string 
           <Button type="submit" disabled={addMember.isPending} className="w-full">{t("settings.addMember")}</Button>
         </form>
       </Modal>
+    </div>
+  )
+}
+
+/* ── Project details (title, client, type, status) — admins only ── */
+
+function ProjectDetails({
+  project,
+  canEdit,
+}: {
+  project: { id: string; title: string; client: string | null; type: string; status: string }
+  canEdit: boolean
+}) {
+  const { t } = useI18n()
+  const utils = trpc.useUtils()
+  const initial = { title: project.title, client: project.client ?? "", type: project.type, status: project.status }
+  const [form, setForm] = useState(initial)
+  const [error, setError] = useState<string | null>(null)
+  const [savedNote, setSavedNote] = useState(false)
+  const dirty =
+    form.title !== initial.title || form.client !== initial.client || form.type !== initial.type || form.status !== initial.status
+
+  const update = trpc.project.update.useMutation({
+    onSuccess: () => {
+      setError(null)
+      setSavedNote(true)
+      utils.project.get.invalidate({ projectId: project.id })
+      utils.project.list.invalidate()
+    },
+    // e.g. un-archiving past the owner's active-project limit
+    onError: (e) => setError(parseApiError(e)),
+  })
+
+  return (
+    <div className="mb-10">
+      <SectionLabel label={t("settings.project")} color={SMPTE.cyan} />
+      <Card>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setSavedNote(false)
+            update.mutate({
+              projectId: project.id,
+              data: {
+                title: form.title.trim(),
+                client: form.client.trim(),
+                type: form.type as never,
+                status: form.status as never,
+              },
+            })
+          }}
+        >
+          <fieldset disabled={!canEdit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label={t("field.title")}>
+                <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required maxLength={200} />
+              </Field>
+              <Field label={t("settings.client")}>
+                <Input value={form.client} onChange={(e) => setForm({ ...form, client: e.target.value })} maxLength={200} />
+              </Field>
+              <Field label={t("field.type")}>
+                <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+                  {PROJECT_TYPES.map((ty) => <option key={ty} value={ty}>{enumLabel(ty)}</option>)}
+                </Select>
+              </Field>
+              <Field label={t("settings.status")}>
+                <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                  {PROJECT_STATUSES.map((s) => <option key={s} value={s}>{PROJECT_STATUS[s]!.label}</option>)}
+                </Select>
+              </Field>
+            </div>
+          </fieldset>
+          {initial.status === "ARCHIVED" && form.status !== "ARCHIVED" ? (
+            <p className="text-[11px] text-muted">{t("settings.unarchiveHint")}</p>
+          ) : null}
+          <ErrorNote message={error} />
+          {canEdit ? (
+            <div className="flex items-center justify-end gap-3">
+              {savedNote && !dirty ? (
+                <span role="status" className="font-mono text-[10px] uppercase tracking-wider text-smpte-green">
+                  {t("common.saved")}
+                </span>
+              ) : null}
+              <Button type="submit" disabled={!dirty || update.isPending}>
+                {update.isPending ? t("common.saving") : t("common.saveChanges")}
+              </Button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted">{t("settings.adminOnly")}</p>
+          )}
+        </form>
+      </Card>
     </div>
   )
 }

@@ -3,14 +3,14 @@
 import { use, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import {
-  Plus, Table2, LayoutGrid, ChevronDown, ChevronRight, Trash2, Download, Bookmark, Clapperboard,
+  Plus, Table2, LayoutGrid, ChevronDown, ChevronRight, Trash2, Download, Bookmark, Clapperboard, Pencil,
 } from "lucide-react"
 import { useI18n } from "@/lib/i18n"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
   Button, EmptyState, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, Select,
-  StatusBadge, Avatar, Textarea, SectionLabel, useConfirm,
+  StatusBadge, Avatar, Textarea, SectionLabel, useConfirm, revealOnHover,
 } from "@/components/ui"
 import { CommentThread } from "@/components/comments"
 import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
@@ -22,7 +22,8 @@ const STATUSES = Object.keys(SHOT_STATUS)
 const DAYLIGHTS = ["DAWN", "MORNING", "MIDDAY", "AFTERNOON", "SUNSET", "NIGHT", "DEEP_NIGHT", "STUDIO"]
 
 type Tree = NonNullable<ReturnType<typeof useTree>["data"]>
-type Scene = Tree[number]["scenes"][number]
+type Act = Tree[number]
+type Scene = Act["scenes"][number]
 type Shot = Scene["shots"][number]
 
 function useTree(projectId: string) {
@@ -32,7 +33,7 @@ function useTree(projectId: string) {
 export default function ShotlistPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
   const utils = trpc.useUtils()
-  const { t } = useI18n()
+  const { t, tp } = useI18n()
   const confirm = useConfirm()
   const tree = useTree(projectId)
   const invalidate = () => utils.structure.tree.invalidate({ projectId })
@@ -56,10 +57,35 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
     | { kind: "shot"; scene: Scene }
     | null
   >(null)
+  const [editing, setEditing] = useState<{ kind: "act"; act: Act } | { kind: "scene"; scene: Scene } | null>(null)
 
   const onError = (e: unknown) => setError(parseApiError(e))
   const updateShot = trpc.structure.updateShot.useMutation({ onSuccess: invalidate, onError })
   const deleteShot = trpc.structure.deleteShot.useMutation({ onSuccess: invalidate, onError })
+  const deleteAct = trpc.structure.deleteAct.useMutation({ onSuccess: invalidate, onError })
+  const deleteScene = trpc.structure.deleteScene.useMutation({ onSuccess: invalidate, onError })
+
+  const confirmDeleteAct = async (actId: string) => {
+    const act = tree.data?.find((a) => a.id === actId)
+    if (!act) return
+    const shots = act.scenes.reduce((n, s) => n + s.shots.length, 0)
+    const ok = await confirm({
+      title: t("shotlist.confirmDeleteAct", { n: act.number }),
+      message: t("shotlist.confirmDeleteActMsg", {
+        scenes: tp("count.scenes", act.scenes.length),
+        shots: tp("count.shots", shots),
+      }),
+    })
+    if (ok) deleteAct.mutate({ projectId, actId })
+  }
+  const confirmDeleteScene = async (scene: Scene) => {
+    const full = tree.data?.flatMap((a) => a.scenes).find((s) => s.id === scene.id) ?? scene
+    const ok = await confirm({
+      title: t("shotlist.confirmDeleteScene", { n: scene.number }),
+      message: t("shotlist.confirmDeleteSceneMsg", { shots: tp("count.shots", full.shots.length) }),
+    })
+    if (ok) deleteScene.mutate({ projectId, sceneId: scene.id })
+  }
   const requestExport = useExport({ projectId, onError: setError })
   const nameVersion = trpc.changelog.nameVersion.useMutation({
     onSuccess: () => { setError(null); setVersionOpen(false); setVersionName("") },
@@ -218,10 +244,31 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
         filtered.map((act) => (
           <div key={act.id} className="mb-8">
             <div className="mb-3 flex items-center justify-between border-b border-border pb-2">
-              <h2 className="font-display text-sm font-bold uppercase tracking-[0.1em]">
-                {t("shotlist.actN", { n: act.number })}
-                {act.title ? <span className="ml-2 font-normal text-muted">{act.title}</span> : null}
-              </h2>
+              <div className="group flex items-center gap-2">
+                <h2 className="font-display text-sm font-bold uppercase tracking-[0.1em]">
+                  {t("shotlist.actN", { n: act.number })}
+                  {act.title ? <span className="ml-2 font-normal text-muted">{act.title}</span> : null}
+                </h2>
+                <div className={`flex items-center gap-1 ${revealOnHover}`}>
+                  <IconButton
+                    label={t("shotlist.editAct", { n: act.number })}
+                    className="p-1"
+                    onClick={() => {
+                      const full = tree.data?.find((a) => a.id === act.id)
+                      if (full) setEditing({ kind: "act", act: full })
+                    }}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    label={t("shotlist.deleteAct", { n: act.number })}
+                    className="p-1 hover:!text-smpte-red"
+                    onClick={() => void confirmDeleteAct(act.id)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </IconButton>
+                </div>
+              </div>
               <Button variant="ghost" onClick={() => setModal({ kind: "scene", actId: act.id })}>
                 <span className="flex items-center gap-1.5"><Plus size={11} aria-hidden="true" /> {t("shotlist.scene")}</span>
               </Button>
@@ -233,6 +280,8 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
                 view={view}
                 projectId={projectId}
                 onAddShot={() => setModal({ kind: "shot", scene })}
+                onEditScene={() => setEditing({ kind: "scene", scene })}
+                onDeleteScene={() => void confirmDeleteScene(scene)}
                 onUpdateShot={(shotId, data) => updateShot.mutate({ projectId, shotId, data })}
                 onDeleteShot={async (shot) => {
                   if (await confirm({ title: t("shotlist.confirmDeleteShot", { name: shot.shotNumber }), message: t("confirm.irreversible") })) {
@@ -246,6 +295,9 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
       )}
 
       <CreateModals projectId={projectId} modal={modal} close={() => setModal(null)} onDone={invalidate} />
+      {editing ? (
+        <EditStructureModal projectId={projectId} target={editing} onClose={() => setEditing(null)} onDone={invalidate} />
+      ) : null}
 
       <Modal title={t("shotlist.nameVersion")} open={versionOpen} onClose={() => setVersionOpen(false)}>
         <form
@@ -271,12 +323,14 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
 /* ── Scene section with shot rows / cards ─────────────────────── */
 
 function SceneBlock({
-  scene, view, projectId, onAddShot, onUpdateShot, onDeleteShot,
+  scene, view, projectId, onAddShot, onEditScene, onDeleteScene, onUpdateShot, onDeleteShot,
 }: {
   scene: Scene
   view: "table" | "cards"
   projectId: string
   onAddShot: () => void
+  onEditScene: () => void
+  onDeleteScene: () => void
   onUpdateShot: (shotId: string, data: Record<string, unknown>) => void
   onDeleteShot: (shot: Shot) => void
 }) {
@@ -292,10 +346,22 @@ function SceneBlock({
           {scene.location?.name ?? t("shotlist.noLocation")} · {enumLabel(scene.daylight)}
           {scene.estimatedDuration ? ` · ~${scene.estimatedDuration} min` : ""}
         </span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="group ml-auto flex items-center gap-2">
           <StatusBadge status={SHOT_STATUS[scene.status]} />
+          <div className={`flex items-center gap-1 ${revealOnHover}`}>
+            <IconButton label={t("shotlist.editScene", { n: scene.number })} className="p-0.5" onClick={onEditScene}>
+              <Pencil size={12} aria-hidden="true" />
+            </IconButton>
+            <IconButton
+              label={t("shotlist.deleteScene", { n: scene.number })}
+              className="p-0.5 hover:!text-smpte-red"
+              onClick={onDeleteScene}
+            >
+              <Trash2 size={12} aria-hidden="true" />
+            </IconButton>
+          </div>
           <IconButton label={t("shotlist.addShotTo", { n: scene.number })} onClick={onAddShot}>
-            <Plus size={14} />
+            <Plus size={14} aria-hidden="true" />
           </IconButton>
         </div>
       </div>
@@ -651,6 +717,109 @@ function CreateModals({
         <ErrorNote message={error} />
         <Button type="submit" className="w-full" disabled={createAct.isPending || createScene.isPending || createShot.isPending}>
           {t("common.create")}
+        </Button>
+      </form>
+    </Modal>
+  )
+}
+
+/* ── Edit act / scene ─────────────────────────────────────────── */
+
+function EditStructureModal({
+  projectId, target, onClose, onDone,
+}: {
+  projectId: string
+  target: { kind: "act"; act: Act } | { kind: "scene"; scene: Scene }
+  onClose: () => void
+  onDone: () => void
+}) {
+  const { t } = useI18n()
+  const [error, setError] = useState<string | null>(null)
+  const opts = {
+    onSuccess: () => { onDone(); onClose() },
+    onError: (e: unknown) => setError(parseApiError(e)),
+  }
+  const updateAct = trpc.structure.updateAct.useMutation(opts)
+  const updateScene = trpc.structure.updateScene.useMutation(opts)
+  const isScene = target.kind === "scene"
+  const locations = trpc.locations.list.useQuery({ projectId }, { enabled: isScene })
+
+  const [num, setNum] = useState(target.kind === "act" ? String(target.act.number) : target.scene.number)
+  const [title, setTitle] = useState(target.kind === "act" ? (target.act.title ?? "") : target.scene.title)
+  const [daylight, setDaylight] = useState<string>(target.kind === "scene" ? target.scene.daylight : "MORNING")
+  const [locationId, setLocationId] = useState(target.kind === "scene" ? (target.scene.location?.id ?? "") : "")
+  const [duration, setDuration] = useState(
+    target.kind === "scene" && target.scene.estimatedDuration != null ? String(target.scene.estimatedDuration) : ""
+  )
+  const pending = updateAct.isPending || updateScene.isPending
+
+  return (
+    <Modal
+      title={
+        target.kind === "act"
+          ? t("shotlist.editAct", { n: target.act.number })
+          : t("shotlist.editScene", { n: target.scene.number })
+      }
+      open
+      onClose={onClose}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (target.kind === "act") {
+            updateAct.mutate({ projectId, actId: target.act.id, data: { number: Number(num), title: title || null } })
+          } else {
+            updateScene.mutate({
+              projectId,
+              sceneId: target.scene.id,
+              data: {
+                number: num,
+                title,
+                daylight: daylight as never,
+                locationId: locationId || null,
+                estimatedDuration: duration === "" ? null : Number(duration),
+              },
+            })
+          }
+        }}
+      >
+        <Field label={isScene ? t("shotlist.sceneNumber") : t("shotlist.actNumber")}>
+          <Input
+            value={num}
+            onChange={(e) => setNum(e.target.value)}
+            required
+            type={isScene ? "text" : "number"}
+            min={isScene ? undefined : 1}
+            autoFocus
+          />
+        </Field>
+        <Field label={t("field.title")}>
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} required={isScene} />
+        </Field>
+        {isScene ? (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={t("shotlist.daylight")}>
+                <Select value={daylight} onChange={(e) => setDaylight(e.target.value)}>
+                  {DAYLIGHTS.map((d) => <option key={d} value={d}>{enumLabel(d)}</option>)}
+                </Select>
+              </Field>
+              <Field label={t("shotlist.estMinutes")}>
+                <Input type="number" min={0} value={duration} onChange={(e) => setDuration(e.target.value)} />
+              </Field>
+            </div>
+            <Field label={t("shotlist.location")}>
+              <Select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+                <option value="">{t("shotlist.noLocation")}</option>
+                {locations.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </Select>
+            </Field>
+          </>
+        ) : null}
+        <ErrorNote message={error} />
+        <Button type="submit" className="w-full" disabled={pending}>
+          {pending ? t("common.saving") : t("common.saveChanges")}
         </Button>
       </form>
     </Modal>

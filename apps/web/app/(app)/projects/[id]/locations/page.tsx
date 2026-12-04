@@ -185,7 +185,7 @@ export default function LocationsPage({ params }: { params: Promise<{ id: string
               {OUTDOOR_TYPES.has(l.type) ? <WeatherBadge projectId={projectId} locationId={l.id} /> : null}
               <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-muted">
                 <span>{tp("count.scenes", l._count.scenes)}</span>
-                {l._count.tasks > 0 ? <span className="text-smpte-red">{tp("count.openTasks", l._count.tasks)}</span> : null}
+                {l._count.tasks > 0 ? <span className="text-smpte-yellow">{tp("count.openTasks", l._count.tasks)}</span> : null}
                 {l.amenities.length ? <span>{l.amenities.join(" · ")}</span> : null}
               </div>
             </Card>

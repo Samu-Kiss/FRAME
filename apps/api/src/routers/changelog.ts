@@ -2,6 +2,7 @@ import { z } from "zod"
 import { TRPCError } from "@trpc/server"
 import { router, projectProcedure } from "../trpc.js"
 import { assertAllInProject, type ScopedModel } from "../lib/projectScope.js"
+import { withEntityLabels } from "../services/entityLabels.js"
 
 // Mirrors CHANGELOG_MODELS in packages/db (null = the project itself).
 const TRACKED = {
@@ -43,7 +44,7 @@ export const changelogRouter = router({
         include: { user: { select: { id: true, name: true } } },
       })
       const nextCursor = entries.length > input.limit ? entries.pop()!.id : undefined
-      return { entries, nextCursor }
+      return { entries: await withEntityLabels(ctx.prisma, input.projectId, entries), nextCursor }
     }),
 
   // Named versions (§4.2) — label the current state of an entity.

@@ -8,6 +8,7 @@ import type { PrismaClientType, PlanTier } from "@frame/db"
 import { PLAN_LIMITS } from "../config/plans.js"
 import { router, authedProcedure, projectProcedure, adminProcedure, requirePermission } from "../trpc.js"
 import { cloneProject } from "../services/cloneProject.js"
+import { withEntityLabels } from "../services/entityLabels.js"
 
 // Non-Team plans don't get granular permissions (§2.13): members are
 // either admins or standard collaborators (edit everything, no admin).
@@ -78,7 +79,15 @@ export const projectRouter = router({
       },
     })
     if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "ENTITY_NOT_FOUND:project" })
-    return { ...project, myPermissions: ctx.permissions }
+    // Project-scoped feature gates follow the OWNER's plan (see trpc.ts) —
+    // the UI mirrors them (PRO chips, upsells); the API stays the real gate.
+    const planLimits = {
+      exports: ctx.projectLimits.exports,
+      advancedExports: ctx.projectLimits.advancedExports,
+      slateGenerator: ctx.projectLimits.slateGenerator,
+      aiBreakdown: ctx.projectLimits.aiBreakdown,
+    }
+    return { ...project, myPermissions: ctx.permissions, planLimits }
   }),
 
   dashboard: projectProcedure.query(async ({ ctx, input }) => {
@@ -104,7 +113,10 @@ export const projectRouter = router({
           orderBy: { date: "asc" },
         }),
       ])
-    return { totalShots, filmedShots, pendingTasks, urgentTasks, scenes, recentChanges, nextDay }
+    return {
+      totalShots, filmedShots, pendingTasks, urgentTasks, scenes, nextDay,
+      recentChanges: await withEntityLabels(ctx.prisma, input.projectId, recentChanges),
+    }
   }),
 
   // Own non-archived projects (clonable) + the global demo template (§1.10)

@@ -1,40 +1,48 @@
 "use client"
 
-import { use, useState } from "react"
+import { use, useId, useState } from "react"
 import { Download, FileText, Lock, Loader2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
-import { ExportReadyNote, useExport } from "@/components/export"
-import { Card, EmptyState, ErrorNote, MonoChip, SectionLabel, Spinner } from "@/components/ui"
-import { SMPTE, enumLabel } from "@/lib/theme"
+import { parseApiError } from "@/lib/errors"
+import { DATE_SHORT_UTC, useI18n } from "@/lib/i18n"
+import { useProjectAccess } from "@/lib/permissions"
+import { ExportProgress, ExportReadyNote, exportPendingLabel, useExportJobs, type ExportInput } from "@/components/export"
+import { Card, EmptyState, ErrorNote, MonoChip, QueryState, SectionLabel } from "@/components/ui"
+import { GREY, SMPTE } from "@/lib/theme"
 
-type ExportType =
-  | "CALL_SHEET" | "SHOT_LIST" | "PRODUCTION_SCHEDULE" | "SCENE_BREAKDOWN" | "SCRIPT"
-  | "STRIPBOARD" | "TALENT_SCHEDULE" | "PROPS_LIST" | "EQUIPMENT_LIST"
+type ExportType = ExportInput["type"]
 
 interface ExportDef {
   type: ExportType
-  label: string
-  desc: string
   formats: ("pdf" | "csv")[]
   needsDay?: boolean // requires selecting a production day
-  advanced?: boolean // Pro/Team only
 }
 
+// Labels/descriptions: dict `exports.<TYPE>` / `exports.<TYPE>.desc`.
 const EXPORTS: ExportDef[] = [
-  { type: "CALL_SHEET", label: "Call Sheet", desc: "Per shoot day: call times, locations, schedule, contacts.", formats: ["pdf"], needsDay: true },
-  { type: "SHOT_LIST", label: "Shot List", desc: "Master list of every shot with all relevant fields.", formats: ["pdf", "csv"] },
-  { type: "SCRIPT", label: "Script", desc: "Screenplay in industry-standard format.", formats: ["pdf"] },
-  { type: "PRODUCTION_SCHEDULE", label: "Production Schedule", desc: "Full timeline across days with parallel blocks.", formats: ["pdf"], advanced: true },
-  { type: "SCENE_BREAKDOWN", label: "Scene Breakdown", desc: "Cast, props, styling and equipment per scene.", formats: ["pdf"], advanced: true },
-  { type: "STRIPBOARD", label: "Stripboard", desc: "Colored scene strips by shoot day.", formats: ["pdf"], advanced: true },
-  { type: "TALENT_SCHEDULE", label: "Talent Schedule", desc: "Per-talent call times across all days.", formats: ["pdf"], advanced: true },
-  { type: "PROPS_LIST", label: "Props List", desc: "Every prop with status, source and scenes.", formats: ["pdf", "csv"], advanced: true },
-  { type: "EQUIPMENT_LIST", label: "Equipment List", desc: "Gear by type, assignment and rental source.", formats: ["pdf", "csv"], advanced: true },
+  { type: "CALL_SHEET", formats: ["pdf"], needsDay: true },
+  { type: "SHOT_LIST", formats: ["pdf", "csv"] },
+  { type: "SCRIPT", formats: ["pdf"] },
+  { type: "PRODUCTION_SCHEDULE", formats: ["pdf"] },
+  { type: "SCENE_BREAKDOWN", formats: ["pdf"] },
+  { type: "STRIPBOARD", formats: ["pdf"] },
+  { type: "TALENT_SCHEDULE", formats: ["pdf"] },
+  { type: "PROPS_LIST", formats: ["pdf", "csv"] },
+  { type: "EQUIPMENT_LIST", formats: ["pdf", "csv"] },
 ]
+
+const STATUS_COLOR: Record<string, string> = {
+  DONE: SMPTE.green,
+  FAILED: SMPTE.red,
+  QUEUED: SMPTE.yellow,
+  PROCESSING: SMPTE.yellow,
+}
 
 export default function ExportsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
+  const { t, fmtDate } = useI18n()
   const me = trpc.me.useQuery()
+  const { planLimits } = useProjectAccess(projectId)
   const days = trpc.productionDay.list.useQuery({ projectId })
   const jobs = trpc.exports.list.useQuery(
     { projectId },
@@ -51,63 +59,57 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
           : false,
     },
   )
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<string | null>(null)
   const [dayId, setDayId] = useState<string>("")
+  const daySelectId = useId()
 
-  // Handles both sync (URL right away) and queued (poll exports.status) modes;
-  // also invalidates exports.list when a job is queued / finishes.
-  const requestExport = useExport({
-    projectId,
-    onDone: () => setPending(null),
-    onError: (message) => { setError(message); setPending(null) },
-  })
-  const advancedAllowed = me.data?.limits.advancedExports ?? false
-  const allExports = me.data?.limits.exports
+  // One job per export card: several can run at once; errors stay on their card.
+  const exportJobs = useExportJobs({ projectId })
 
-  if (me.isLoading) return <Spinner />
+  if (!me.data) return <QueryState query={me} />
 
-  const isAllowed = (d: ExportDef) => {
-    if (allExports === "all") return true
-    if (d.advanced && !advancedAllowed) return false
-    return true
-  }
+  // Export gates follow the project OWNER's plan (what the API enforces);
+  // fall back to the viewer's plan until the project query is in.
+  const allowedTypes = planLimits?.exports ?? me.data.limits.exports
+  const isAllowed = (d: ExportDef) =>
+    allowedTypes === "all" || (allowedTypes as readonly string[]).includes(d.type)
+  const anyLocked = EXPORTS.some((d) => !isAllowed(d))
 
   const run = (d: ExportDef, format: "pdf" | "csv") => {
-    setError(null)
-    if (d.needsDay && !dayId) { setError("Select a production day first."); return }
-    setPending(`${d.type}:${format}`)
-    requestExport.mutate({
+    if (d.needsDay && !dayId) return
+    exportJobs.start(d.type, {
       projectId,
-      type: d.type as never,
+      type: d.type,
       format,
       entityId: d.needsDay ? dayId : undefined,
     })
   }
 
+  const readyUrls = Object.entries(exportJobs.jobs).filter(([, j]) => j.readyUrl)
+
   return (
     <div className="mx-auto max-w-5xl">
-      <div className="mb-6 flex items-center justify-between">
-        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">Exports</h1>
-        {!advancedAllowed ? (
-          <MonoChip color={SMPTE.yellow}>Upgrade to Pro for advanced exports</MonoChip>
-        ) : null}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display text-lg font-bold uppercase tracking-[0.15em]">{t("nav.exports")}</h1>
+        {anyLocked ? <MonoChip color={SMPTE.yellow}>{t("exports.upgrade")}</MonoChip> : null}
       </div>
 
-      <ErrorNote message={error} />
-      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
+      {readyUrls.map(([key, j]) => (
+        <ExportReadyNote key={key} url={j.readyUrl} onDismiss={() => exportJobs.clear(key)} />
+      ))}
 
       <div className="mb-6">
-        <SectionLabel label="Call sheet — pick a day" color={SMPTE.blue} />
+        <SectionLabel label={t("exports.callSheetDay")} color={SMPTE.blue} />
+        <label htmlFor={daySelectId} className="sr-only">{t("exports.dayLabel")}</label>
         <select
+          id={daySelectId}
           value={dayId}
           onChange={(e) => setDayId(e.target.value)}
-          className="w-full max-w-md rounded-[3px] border border-border bg-surface-2 px-3 py-2 text-sm focus:border-smpte-cyan/60 focus:outline-none"
+          className="w-full max-w-md rounded-[3px] border border-border bg-surface-2 px-3 py-2 text-sm focus:border-smpte-cyan/60"
         >
-          <option value="">Select production day…</option>
+          <option value="">{t("exports.selectDay")}</option>
           {(days.data ?? []).map((d, i) => (
             <option key={d.id} value={d.id}>
-              Day {i + 1} — {new Date(d.date).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}
+              {t("exports.dayOption", { n: i + 1, date: fmtDate(d.date, DATE_SHORT_UTC) })}
             </option>
           ))}
         </select>
@@ -116,37 +118,56 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {EXPORTS.map((d) => {
           const allowed = isAllowed(d)
+          const job = exportJobs.jobs[d.type]
+          const label = t(`exports.${d.type}`)
+          const needsDayFirst = d.needsDay && !dayId
           return (
-            <Card key={d.type} className={`flex flex-col ${allowed ? "" : "opacity-50"}`}>
+            <Card key={d.type} className="flex flex-col">
               <div className="mb-1.5 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FileText size={14} style={{ color: SMPTE.white }} />
-                  <h2 className="font-display text-xs font-bold">{d.label}</h2>
+                <div className={`flex items-center gap-2 ${allowed ? "" : "opacity-60"}`}>
+                  <FileText size={14} style={{ color: SMPTE.white }} aria-hidden="true" />
+                  <h2 className="font-display text-xs font-bold">{label}</h2>
                 </div>
-                {d.advanced ? <MonoChip color={allowed ? SMPTE.blue : "#6B6B6B"}>PRO</MonoChip> : null}
+                {!allowed ? <MonoChip color={SMPTE.yellow}>PRO</MonoChip> : null}
               </div>
-              <p className="mb-3 flex-1 text-[11px] leading-relaxed text-muted">{d.desc}</p>
-              <div className="flex gap-2">
+              <p className="mb-3 flex-1 text-[11px] leading-relaxed text-muted">{t(`exports.${d.type}.desc`)}</p>
+              {job?.error ? (
+                <div className="mb-3">
+                  <ErrorNote message={job.error} />
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
                 {allowed ? (
                   d.formats.map((fmt) => {
-                    const key = `${d.type}:${fmt}`
+                    const running = job?.pending && job.input.format === fmt
                     return (
                       <button
                         key={fmt}
-                        disabled={pending === key}
+                        type="button"
+                        disabled={job?.pending || needsDayFirst}
+                        aria-label={t("exports.download", { name: label, format: fmt.toUpperCase() })}
+                        title={needsDayFirst ? t("exports.pickDayFirst") : undefined}
                         onClick={() => run(d, fmt)}
-                        className="font-display flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text transition-colors hover:border-muted disabled:opacity-50"
+                        className="font-display flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text transition-colors hover:border-muted disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {pending === key ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
-                        {pending === key && requestExport.progress !== null ? `${fmt} ${requestExport.progress}%` : fmt}
+                        {running ? (
+                          <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download size={11} aria-hidden="true" />
+                        )}
+                        {running ? exportPendingLabel(fmt, job.progress) : fmt}
                       </button>
                     )
                   })
                 ) : (
-                  <span className="flex items-center gap-1.5 text-[10px] text-faint">
-                    <Lock size={11} /> Pro / Team
+                  <span className="flex items-center gap-1.5 text-[10px] text-muted">
+                    <Lock size={11} aria-hidden="true" /> {t("exports.proTeam")}
                   </span>
                 )}
+                {needsDayFirst && allowed ? (
+                  <span className="text-[10px] text-muted">{t("exports.pickDayFirst")}</span>
+                ) : null}
+                {job?.pending ? <ExportProgress label={t("export.generatingName", { name: label })} progress={job.progress} /> : null}
               </div>
             </Card>
           )
@@ -154,23 +175,34 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
       </div>
 
       <div className="mt-8">
-        <SectionLabel label="Recent exports" color={SMPTE.green} />
-        {jobs.data?.length ? (
+        <SectionLabel label={t("exports.recent")} color={SMPTE.green} />
+        {!jobs.data ? (
+          <QueryState query={jobs} />
+        ) : jobs.data.length ? (
           <Card className="!p-0">
             <ul className="divide-y divide-border-dim">
               {jobs.data.map((j) => (
-                <li key={j.id} className="flex items-center gap-3 px-4 py-2.5 text-xs">
-                  <MonoChip color={j.status === "DONE" ? SMPTE.green : j.status === "FAILED" ? SMPTE.red : SMPTE.yellow}>
-                    {j.status}
-                  </MonoChip>
-                  <span className="flex-1">{enumLabel(j.type)}</span>
-                  <span className="text-muted">{j.user.name}</span>
-                  <span className="font-mono text-[10px] text-faint">
-                    {new Date(j.createdAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                <li key={j.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-xs">
+                  <MonoChip color={STATUS_COLOR[j.status] ?? GREY}>{t(`exportStatus.${j.status}`)}</MonoChip>
+                  <span className="min-w-0 flex-1">
+                    {t(`exports.${j.type}`)}
+                    {j.status === "FAILED" ? (
+                      <span className="mt-0.5 block text-[10px] text-smpte-red">
+                        {parseApiError(new Error(j.error ?? "EXPORT_FAILED"))}
+                      </span>
+                    ) : null}
                   </span>
+                  <span className="text-muted">{j.user.name}</span>
+                  <span className="font-mono text-[10px] text-muted">{fmtDate(j.createdAt)}</span>
                   {j.fileUrl && j.status === "DONE" ? (
-                    <a href={j.fileUrl} target="_blank" rel="noreferrer" className="text-smpte-cyan hover:underline">
-                      open
+                    <a
+                      href={j.fileUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-smpte-cyan hover:underline"
+                      aria-label={t("exports.openNamed", { name: t(`exports.${j.type}`) })}
+                    >
+                      {t("export.openFile")}
                     </a>
                   ) : null}
                 </li>
@@ -178,7 +210,7 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
             </ul>
           </Card>
         ) : (
-          <EmptyState title="No exports yet" hint="Generate a document above — it appears here and downloads automatically." />
+          <EmptyState title={t("exports.empty")} hint={t("exports.emptyHint")} />
         )}
       </div>
     </div>

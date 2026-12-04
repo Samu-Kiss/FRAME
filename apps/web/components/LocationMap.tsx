@@ -50,8 +50,10 @@ export default function LocationMap({ locations }: { locations: MapLocation[] })
     const map = L.map(ref.current, { attributionControl: true, zoomControl: true })
     mapRef.current = map
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
       maxZoom: 19,
+      // darkened via CSS (globals.css) to match the UI
+      className: "frame-dark-tiles",
     }).addTo(map)
 
     if (pinned.length) {

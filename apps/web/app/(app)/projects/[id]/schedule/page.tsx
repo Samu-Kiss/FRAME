@@ -2,12 +2,14 @@
 
 import { use, useState } from "react"
 import Link from "next/link"
-import { Plus, Calendar, MapPin, Download } from "lucide-react"
+import { Plus, Calendar, MapPin, Download, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
-  Button, Card, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, QueryState, StatusBadge,
+  Button, Card, EmptyState, ErrorNote, Field, IconButton, Input, Modal, MonoChip, QueryState, StatusBadge,
+  revealOnHover, useConfirm,
 } from "@/components/ui"
+import { PastBadge, isPastDay } from "@/components/past-badge"
 import { DATE_LONG_UTC, useI18n } from "@/lib/i18n"
 import { DAY_STATUS, SMPTE } from "@/lib/theme"
 import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
@@ -30,6 +32,11 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
     onError: (e) => setError(parseApiError(e)),
   })
   const requestExport = useExport({ projectId, onError: setError })
+  const confirm = useConfirm()
+  const deleteDay = trpc.productionDay.delete.useMutation({
+    onSuccess: () => utils.productionDay.list.invalidate({ projectId }),
+    onError: (e) => setError(parseApiError(e)),
+  })
 
   if (!days.data) return <QueryState query={days} />
 
@@ -57,12 +64,17 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
       <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       {!days.data.length ? (
-        <EmptyState title={t("schedule.empty")} hint={t("schedule.emptyHint")} />
+        <EmptyState
+          title={t("schedule.empty")}
+          hint={t("schedule.emptyHint")}
+          action={<Button onClick={() => setOpen(true)}>{t("schedule.addFirstDay")}</Button>}
+        />
       ) : (
         <div className="space-y-3">
           {days.data.map((d, i) => (
-            <Link key={d.id} href={`/projects/${projectId}/schedule/${d.id}`} className="block">
-              <Card className="flex flex-wrap items-center gap-4 transition-colors hover:border-muted">
+            <div key={d.id} className="group relative">
+            <Link href={`/projects/${projectId}/schedule/${d.id}`} className="block">
+              <Card className={`flex flex-wrap items-center gap-4 pr-12 transition-colors hover:border-muted ${isPastDay(d.date) ? "opacity-70" : ""}`}>
                 <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-[3px] border border-border bg-surface-2">
                   <span className="font-mono text-[9px] uppercase text-muted">{t("schedule.day")}</span>
                   <span className="font-display text-sm font-bold" style={{ color: SMPTE.blue }}>{i + 1}</span>
@@ -71,6 +83,7 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
                   <p className="font-display flex items-center gap-2 text-sm font-semibold">
                     <Calendar size={13} className="text-muted" aria-hidden="true" />
                     {fmtDate(d.date, DATE_LONG_UTC)}
+                    {isPastDay(d.date) ? <PastBadge /> : null}
                   </p>
                   <p className="mt-1 flex items-center gap-2 text-[11px] text-muted">
                     <MapPin size={11} aria-hidden="true" />
@@ -84,6 +97,23 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
                 </div>
               </Card>
             </Link>
+            <IconButton
+              label={t("schedule.deleteDayN", { n: i + 1 })}
+              className={`absolute right-4 top-1/2 -translate-y-1/2 p-1 hover:!text-smpte-red ${revealOnHover}`}
+              onClick={async () => {
+                const ok = await confirm({
+                  title: t("schedule.confirmDeleteDay", { date: fmtDate(d.date, DATE_LONG_UTC) }),
+                  message: t("schedule.confirmDeleteDayMsg", {
+                    blocks: tp("count.blocks", d._count.scheduleBlocks),
+                    calls: tp("count.calls", d._count.crewCalls + d._count.talentCalls),
+                  }),
+                })
+                if (ok) deleteDay.mutate({ projectId, productionDayId: d.id })
+              }}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </IconButton>
+            </div>
           ))}
         </div>
       )}
