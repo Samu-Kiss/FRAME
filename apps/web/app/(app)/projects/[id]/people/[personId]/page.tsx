@@ -2,10 +2,13 @@
 
 import { use, useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Plus } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { ArrowLeft, Pencil, Plus, Trash2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { Avatar, Button, Card, ErrorNote, MonoChip, QueryState, Select } from "@/components/ui"
-import { useI18n } from "@/lib/i18n"
+import { useDocumentTitle, useI18n } from "@/lib/i18n"
+import { useProjectAccess } from "@/lib/permissions"
+import { PersonModal, useDeletePerson } from "@/components/person-form"
 import { TaskBoard, NewTaskModal } from "@/components/tasks"
 import { CommentThread } from "@/components/comments"
 import { DEPARTMENT_COLOR, TASK_PRIORITY, SMPTE, enumLabel } from "@/lib/theme"
@@ -20,6 +23,11 @@ export default function PersonPage({ params }: { params: Promise<{ id: string; p
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [fPriority, setFPriority] = useState("")
+  const [editOpen, setEditOpen] = useState(false)
+  const router = useRouter()
+  const { can } = useProjectAccess(projectId)
+  const deletePerson = useDeletePerson(projectId, setError)
+  useDocumentTitle(person.data?.name, t("nav.people"))
 
   const filteredTasks = useMemo(
     () => (tasks.data ?? []).filter((task) => !fPriority || task.priority === fPriority),
@@ -51,11 +59,26 @@ export default function PersonPage({ params }: { params: Promise<{ id: string; p
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
+          {can("canEditPeople") ? (
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => setEditOpen(true)}>
+                <span className="flex items-center gap-1.5"><Pencil size={11} aria-hidden="true" /> {t("common.edit")}</span>
+              </Button>
+              <Button
+                variant="danger"
+                onClick={async () => {
+                  if (await deletePerson(p)) router.push(`/projects/${projectId}/people`)
+                }}
+              >
+                <span className="flex items-center gap-1.5"><Trash2 size={11} aria-hidden="true" /> {t("common.delete")}</span>
+              </Button>
+            </div>
+          ) : null}
           {p.callTime ? <MonoChip color={SMPTE.yellow}>{t("schedule.call")} {p.callTime}</MonoChip> : null}
           {/* workload indicator (§1.8) */}
           <span
             className="font-mono text-[10px]"
-            style={{ color: openCount > 3 ? SMPTE.red : openCount > 0 ? SMPTE.yellow : SMPTE.green }}
+            style={{ color: openCount > 0 ? SMPTE.yellow : SMPTE.green }}
           >
             {tp("count.activeTasks", openCount)}
           </span>
@@ -90,6 +113,7 @@ export default function PersonPage({ params }: { params: Promise<{ id: string; p
         <CommentThread projectId={projectId} entityType="Person" entityId={personId} />
       </div>
 
+      <PersonModal projectId={projectId} open={editOpen} onClose={() => setEditOpen(false)} person={p} />
       <NewTaskModal
         projectId={projectId}
         open={open}

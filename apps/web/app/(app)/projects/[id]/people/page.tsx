@@ -2,21 +2,17 @@
 
 import { use, useMemo, useState } from "react"
 import Link from "next/link"
-import { Plus, Users, KanbanSquare } from "lucide-react"
+import { Pencil, Plus, Trash2, Users, KanbanSquare } from "lucide-react"
 import { trpc } from "@/lib/trpc"
-import { parseApiError } from "@/lib/errors"
 import {
-  Avatar, Button, Card, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, QueryState, Select,
+  Avatar, Button, Card, EmptyState, ErrorNote, IconButton, MonoChip, QueryState, Select, revealOnHover,
 } from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
+import { useProjectAccess } from "@/lib/permissions"
 import { TaskBoard, NewTaskModal } from "@/components/tasks"
+import { PersonModal, useDeletePerson, type EditablePerson } from "@/components/person-form"
 import { DEPARTMENT_COLOR, TASK_PRIORITY, SMPTE, enumLabel } from "@/lib/theme"
 
-const DEPARTMENTS = [
-  "DIRECTION", "PRODUCTION", "PHOTOGRAPHY", "ART", "MAKEUP_HAIR", "WARDROBE", "SOUND", "POST", "TALENT", "CLIENT", "OTHER",
-]
-const PERSON_TYPES = ["CREW", "TALENT", "POST_CREW", "CLIENT"]
-const CREW_TYPES = ["HEAD_OF_DEPARTMENT", "OPERATOR", "ASSISTANT"]
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"]
 
 export default function PeoplePage({ params }: { params: Promise<{ id: string }> }) {
@@ -26,6 +22,8 @@ export default function PeoplePage({ params }: { params: Promise<{ id: string }>
   const [taskModal, setTaskModal] = useState(false)
   const [personModal, setPersonModal] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { can } = useProjectAccess(projectId)
+  const canEditPeople = can("canEditPeople")
 
   return (
     <div>
@@ -51,31 +49,43 @@ export default function PeoplePage({ params }: { params: Promise<{ id: string }>
           <Button variant="ghost" onClick={() => setTaskModal(true)}>
             <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("people.task")}</span>
           </Button>
-          <Button onClick={() => setPersonModal(true)}>
-            <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("people.person")}</span>
-          </Button>
+          {canEditPeople ? (
+            <Button onClick={() => setPersonModal(true)}>
+              <span className="flex items-center gap-1.5"><Plus size={12} aria-hidden="true" /> {t("people.person")}</span>
+            </Button>
+          ) : null}
         </div>
       </div>
 
       <ErrorNote message={error} />
 
       {view === "people" ? (
-        <PeopleList projectId={projectId} />
+        <PeopleList projectId={projectId} canEdit={canEditPeople} onError={setError} />
       ) : (
         <ProjectTaskBoard projectId={projectId} onError={setError} />
       )}
 
       <NewTaskModal projectId={projectId} open={taskModal} onClose={() => setTaskModal(false)} />
-      <NewPersonModal projectId={projectId} open={personModal} onClose={() => setPersonModal(false)} />
+      <PersonModal projectId={projectId} open={personModal} onClose={() => setPersonModal(false)} />
     </div>
   )
 }
 
 /* ── People directory ─────────────────────────────────────────── */
 
-function PeopleList({ projectId }: { projectId: string }) {
+function PeopleList({
+  projectId,
+  canEdit,
+  onError,
+}: {
+  projectId: string
+  canEdit: boolean
+  onError: (message: string) => void
+}) {
   const { t, tp } = useI18n()
   const persons = trpc.persons.list.useQuery({ projectId })
+  const [editing, setEditing] = useState<EditablePerson | null>(null)
+  const deletePerson = useDeletePerson(projectId, onError)
 
   const byDepartment = useMemo(() => {
     const groups = new Map<string, NonNullable<typeof persons.data>>()
@@ -104,7 +114,8 @@ function PeopleList({ projectId }: { projectId: string }) {
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {list.map((p) => (
-              <Link key={p.id} href={`/projects/${projectId}/people/${p.id}`}>
+              <div key={p.id} className="group relative">
+              <Link href={`/projects/${projectId}/people/${p.id}`}>
                 <Card className="flex h-full items-center gap-3 !p-4 transition-colors hover:border-muted">
                   <Avatar name={p.name} size={34} />
                   <div className="min-w-0 flex-1">
@@ -119,7 +130,7 @@ function PeopleList({ projectId }: { projectId: string }) {
                     {(() => {
                       const open = p._count.tasks + p._count.taskAssignments
                       return open > 0 ? (
-                        <span className="font-mono text-[10px] text-smpte-red">{tp("count.open", open)}</span>
+                        <span className="font-mono text-[10px] text-smpte-yellow">{tp("count.open", open)}</span>
                       ) : (
                         <span className="font-mono text-[10px] text-muted">{tp("count.open", 0)}</span>
                       )
@@ -127,10 +138,26 @@ function PeopleList({ projectId }: { projectId: string }) {
                   </div>
                 </Card>
               </Link>
+              {canEdit ? (
+                <div className={`absolute right-2 top-2 flex gap-1 rounded-[3px] bg-surface px-1 py-0.5 ${revealOnHover}`}>
+                  <IconButton label={t("people.edit", { name: p.name })} className="p-1" onClick={() => setEditing(p)}>
+                    <Pencil size={11} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    label={t("people.delete", { name: p.name })}
+                    className="p-1 hover:!text-smpte-red"
+                    onClick={() => void deletePerson(p)}
+                  >
+                    <Trash2 size={11} aria-hidden="true" />
+                  </IconButton>
+                </div>
+              ) : null}
+              </div>
             ))}
           </div>
         </div>
       ))}
+      <PersonModal projectId={projectId} open={!!editing} onClose={() => setEditing(null)} person={editing} />
     </>
   )
 }
@@ -178,91 +205,5 @@ function ProjectTaskBoard({ projectId, onError }: { projectId: string; onError: 
         <TaskBoard projectId={projectId} tasks={filtered} showOwner onError={onError} />
       )}
     </div>
-  )
-}
-
-/* ── New person modal ─────────────────────────────────────────── */
-
-function NewPersonModal({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
-  const utils = trpc.useUtils()
-  const { t } = useI18n()
-  const [error, setError] = useState<string | null>(null)
-  const [form, setForm] = useState({
-    name: "", email: "", role: "", department: "PRODUCTION", type: "CREW",
-    crewType: "OPERATOR", characterName: "", companyName: "",
-  })
-
-  const create = trpc.persons.create.useMutation({
-    onSuccess: () => {
-      utils.persons.list.invalidate({ projectId })
-      setError(null)
-      setForm({ name: "", email: "", role: "", department: "PRODUCTION", type: "CREW", crewType: "OPERATOR", characterName: "", companyName: "" })
-      onClose()
-    },
-    onError: (e) => setError(parseApiError(e)),
-  })
-
-  return (
-    <Modal title={t("people.newTitle")} open={open} onClose={onClose}>
-      <form
-        className="space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault()
-          create.mutate({
-            projectId,
-            name: form.name,
-            email: form.email || null,
-            role: form.role,
-            department: form.department as never,
-            type: form.type as never,
-            crew: form.type === "CREW" ? { crewType: form.crewType as never } : undefined,
-            talent: form.type === "TALENT" ? { characterName: form.characterName || null } : undefined,
-            postCrew: form.type === "POST_CREW" ? {} : undefined,
-            client: form.type === "CLIENT" ? { companyName: form.companyName || "—" } : undefined,
-          })
-        }}
-      >
-        <Field label={t("field.name")}>
-          <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={t("field.type")}>
-            <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-              {PERSON_TYPES.map((pt) => <option key={pt} value={pt}>{enumLabel(pt)}</option>)}
-            </Select>
-          </Field>
-          <Field label={t("people.department")}>
-            <Select value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
-              {DEPARTMENTS.map((d) => <option key={d} value={d}>{enumLabel(d)}</option>)}
-            </Select>
-          </Field>
-        </div>
-        <Field label={t("people.role")}>
-          <Input value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} required placeholder={t("people.rolePlaceholder")} />
-        </Field>
-        <Field label={t("people.emailOptional")}>
-          <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        </Field>
-        {form.type === "CREW" ? (
-          <Field label={t("people.crewType")}>
-            <Select value={form.crewType} onChange={(e) => setForm({ ...form, crewType: e.target.value })}>
-              {CREW_TYPES.map((c) => <option key={c} value={c}>{enumLabel(c)}</option>)}
-            </Select>
-          </Field>
-        ) : null}
-        {form.type === "TALENT" ? (
-          <Field label={t("people.characterOptional")}>
-            <Input value={form.characterName} onChange={(e) => setForm({ ...form, characterName: e.target.value })} />
-          </Field>
-        ) : null}
-        {form.type === "CLIENT" ? (
-          <Field label={t("people.company")}>
-            <Input value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} required />
-          </Field>
-        ) : null}
-        <ErrorNote message={error} />
-        <Button type="submit" disabled={create.isPending} className="w-full">{t("people.submit")}</Button>
-      </form>
-    </Modal>
   )
 }

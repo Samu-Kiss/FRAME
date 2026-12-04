@@ -1,7 +1,7 @@
 "use client"
 
 import { use, useState } from "react"
-import { Plus, Trash2, Camera } from "lucide-react"
+import { Pencil, Plus, Trash2, Camera } from "lucide-react"
 import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import {
@@ -22,13 +22,19 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState(EMPTY_FORM)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
 
   const invalidate = () => utils.equipment.list.invalidate({ projectId })
   const onError = (e: unknown) => setError(parseApiError(e))
-  const create = trpc.equipment.create.useMutation({
-    onSuccess: () => { invalidate(); setOpen(false); setError(null); setForm(EMPTY_FORM) },
-    onError,
-  })
+  const closeForm = () => { setOpen(false); setEditingId(null); setFormError(null); setForm(EMPTY_FORM) }
+  const formOpts = {
+    onSuccess: () => { invalidate(); closeForm() },
+    onError: (e: unknown) => setFormError(parseApiError(e)),
+  }
+  const create = trpc.equipment.create.useMutation(formOpts)
+  const update = trpc.equipment.update.useMutation(formOpts)
+  const saving = create.isPending || update.isPending
   const remove = trpc.equipment.delete.useMutation({ onSuccess: invalidate, onError })
 
   if (!equipment.data) return <QueryState query={equipment} />
@@ -45,7 +51,11 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
       <ErrorNote message={error} />
 
       {!equipment.data.length ? (
-        <EmptyState title={t("equipment.empty")} hint={t("equipment.emptyHint")} />
+        <EmptyState
+          title={t("equipment.empty")}
+          hint={t("equipment.emptyHint")}
+          action={<Button onClick={() => setOpen(true)}>{t("equipment.submit")}</Button>}
+        />
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           {equipment.data.map((e) => (
@@ -58,6 +68,25 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
                 <div className="flex items-center gap-2">
                   <MonoChip>{enumLabel(e.type)}</MonoChip>
                   <IconButton
+                    label={t("equipment.edit", { name: e.name })}
+                    className={revealOnHover}
+                    onClick={() => {
+                      setForm({
+                        name: e.name,
+                        type: e.type,
+                        brand: e.brand ?? "",
+                        model: e.model ?? "",
+                        rentalSource: e.rentalSource ?? "",
+                        notes: e.notes ?? "",
+                      })
+                      setEditingId(e.id)
+                      setFormError(null)
+                      setOpen(true)
+                    }}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
                     label={t("equipment.delete", { name: e.name })}
                     className={`hover:!text-smpte-red ${revealOnHover}`}
                     onClick={async () => {
@@ -66,7 +95,7 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
                       }
                     }}
                   >
-                    <Trash2 size={12} />
+                    <Trash2 size={12} aria-hidden="true" />
                   </IconButton>
                 </div>
               </div>
@@ -88,20 +117,25 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
         </div>
       )}
 
-      <Modal title={t("equipment.newTitle")} open={open} onClose={() => setOpen(false)}>
+      <Modal
+        title={editingId ? t("equipment.editTitle", { name: form.name || "—" }) : t("equipment.newTitle")}
+        open={open}
+        onClose={closeForm}
+      >
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault()
-            create.mutate({
-              projectId,
+            const data = {
               name: form.name,
               type: form.type as never,
               brand: form.brand || null,
               model: form.model || null,
               rentalSource: form.rentalSource || null,
               notes: form.notes || null,
-            })
+            }
+            if (editingId) update.mutate({ projectId, equipmentId: editingId, data })
+            else create.mutate({ projectId, ...data })
           }}
         >
           <Field label={t("field.name")}>
@@ -126,8 +160,10 @@ export default function EquipmentPage({ params }: { params: Promise<{ id: string
           <Field label={t("field.notes")}>
             <Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
           </Field>
-          <ErrorNote message={error} />
-          <Button type="submit" disabled={create.isPending} className="w-full">{t("equipment.submit")}</Button>
+          <ErrorNote message={formError} />
+          <Button type="submit" disabled={saving} className="w-full">
+            {saving ? t("common.saving") : editingId ? t("common.saveChanges") : t("equipment.submit")}
+          </Button>
         </form>
       </Modal>
     </div>
