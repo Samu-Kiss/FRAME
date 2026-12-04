@@ -40,7 +40,7 @@ function makePrisma(over: { member?: boolean } = {}) {
 }
 
 const callerFor = (prisma: ReturnType<typeof makePrisma>) =>
-  exportsRouter.createCaller({ user: { id: "u1", email: "a@b.c", name: "A" }, prisma: prisma as never })
+  exportsRouter.createCaller({ user: { id: "u1", email: "a@b.c", name: "A" }, prisma: prisma as never, ip: "127.0.0.1" })
 
 const ORIGINAL = process.env.REDIS_URL
 
