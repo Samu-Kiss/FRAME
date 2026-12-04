@@ -9,11 +9,25 @@ const UI_MESSAGES: Record<string, string> = {
   NOT_A_MEMBER: "You are not a member of this project.",
   PRODUCTION_DAY_EXISTS: "A production day already exists for that date.",
   CANNOT_REMOVE_OWNER: "The project owner cannot be removed.",
+  RATE_LIMITED: "You're going a bit fast. Please wait a moment and try again.",
+}
+
+// API rate limiter → HTTP 429 (tRPC code TOO_MANY_REQUESTS). Plan limits also
+// use that code but carry their own PLAN_LIMIT_EXCEEDED:* message, which is
+// matched first.
+export function isRateLimited(error: unknown): boolean {
+  if (error instanceof Error && error.message === "RATE_LIMITED") return true
+  const e = error as {
+    data?: { httpStatus?: number }
+    meta?: { response?: { status?: number } }
+  } | null
+  return e?.data?.httpStatus === 429 || e?.meta?.response?.status === 429
 }
 
 export function parseApiError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   if (UI_MESSAGES[message]) return UI_MESSAGES[message]
+  if (isRateLimited(error)) return UI_MESSAGES.RATE_LIMITED!
   if (message.startsWith("MISSING_PERMISSION:")) {
     return "You don't have permission to do that in this project."
   }

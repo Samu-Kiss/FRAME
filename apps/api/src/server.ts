@@ -1,12 +1,16 @@
 import { serve } from "@hono/node-server"
-import { Hono } from "hono"
+import { getConnInfo } from "@hono/node-server/conninfo"
+import { Hono, type Context as HonoContext } from "hono"
 import { cors } from "hono/cors"
 import { trpcServer } from "@hono/trpc-server"
 import { prisma } from "@frame/db"
 import { appRouter } from "./routers/index.js"
-import { createContext } from "./context.js"
-import { verifyToken } from "./lib/supabase.js"
+import { createContext, bearerToken } from "./context.js"
+import { verifyToken, type AuthUser } from "./lib/supabase.js"
 import { uploadPublicImage } from "./lib/storage.js"
+import { clientIp, rateLimit, rateLimitKey, trpcPaths, trpcRateLimitBody } from "./lib/rateLimit.js"
+import { generalLimiter, expensiveLimiter } from "./lib/limiters.js"
+import { RateLimitedError } from "./trpc.js"
 import { env } from "./env.js"
 
 // Raster image types only — kept in sync with the public bucket's
@@ -18,7 +22,9 @@ const UPLOAD_MIME_ALLOWLIST = new Set([
   "image/gif",
 ])
 
-const app = new Hono()
+type Env = { Variables: { authUser: AuthUser | null; ip: string } }
+
+const app = new Hono<Env>()
 
 app.use(
   "*",
@@ -26,17 +32,60 @@ app.use(
     origin: [env.WEB_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000"],
     allowHeaders: ["Content-Type", "Authorization"],
     allowMethods: ["GET", "POST", "OPTIONS"],
+    exposeHeaders: ["Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"],
   })
 )
 
 app.get("/health", (c) => c.json({ ok: true, service: "frame-api" }))
 
+// ── Request identity + rate limiting ───────────────────────────
+// The Supabase JWT is verified once here and reused by the upload handler
+// and the tRPC context, so the limiter can key on the user id without a
+// second auth round-trip. Anonymous / invalid tokens fall back to the IP.
+for (const path of ["/trpc/*", "/upload"]) {
+  app.use(path, async (c, next) => {
+    if (c.req.method === "OPTIONS") return next()
+    let socketIp: string | undefined
+    try {
+      socketIp = getConnInfo(c).remote.address
+    } catch {
+      socketIp = undefined
+    }
+    c.set("ip", clientIp(c.req.raw.headers, socketIp))
+    c.set("authUser", await verifyToken(bearerToken(c.req.raw)))
+    await next()
+  })
+}
+
+const limiterKey = (c: HonoContext<Env>) => rateLimitKey(c.get("authUser")?.id, c.get("ip"))
+
+// General budget: each procedure in a tRPC batch counts as one call. The 429
+// body is tRPC-shaped so the web client gets a normal RATE_LIMITED error.
+app.use(
+  "/trpc/*",
+  rateLimit({
+    limiter: generalLimiter,
+    enabled: env.RATE_LIMIT_ENABLED,
+    key: limiterKey,
+    cost: (c) => Math.max(1, trpcPaths(c.req.path).length),
+    body: (c) => trpcRateLimitBody(trpcPaths(c.req.path), c.req.query("batch") !== undefined),
+  })
+)
+// Uploads count against the general budget and their own strict bucket.
+app.use("/upload", rateLimit({ limiter: generalLimiter, enabled: env.RATE_LIMIT_ENABLED, key: limiterKey }))
+app.use(
+  "/upload",
+  rateLimit({
+    limiter: expensiveLimiter,
+    enabled: env.RATE_LIMIT_ENABLED,
+    key: (c) => `${limiterKey(c)}:upload`,
+  })
+)
+
 // Image upload (moodboard / references) — multipart, membership-gated.
 // tRPC stays JSON-only; this is the one binary endpoint (§6.3).
 app.post("/upload", async (c) => {
-  const header = c.req.header("authorization")
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined
-  const user = await verifyToken(token)
+  const user = c.get("authUser")
   if (!user) return c.json({ error: "UNAUTHORIZED" }, 401)
 
   const form = await c.req.formData()
@@ -82,7 +131,16 @@ app.use(
   "/trpc/*",
   trpcServer({
     router: appRouter,
-    createContext: (opts) => createContext(opts.req),
+    createContext: (opts, c) =>
+      createContext(opts.req, { user: c.get("authUser") as AuthUser | null, ip: c.get("ip") as string }),
+    // Expensive-procedure limits (trpc.ts) throw TOO_MANY_REQUESTS; surface
+    // Retry-After so clients can back off.
+    responseMeta({ errors }) {
+      const limited = errors.find((e) => e.cause instanceof RateLimitedError)
+      if (!limited) return {}
+      const retryAfterSec = (limited.cause as RateLimitedError).retryAfterSec
+      return { headers: { "Retry-After": String(retryAfterSec) } }
+    },
   })
 )
 
