@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc"
 import { getAccessToken } from "@/lib/supabase"
 import { I18nProvider } from "@/lib/i18n"
 import { isRateLimited } from "@/lib/errors"
+import { apiUrl } from "@/lib/apiUrl"
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -27,7 +28,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     trpc.createClient({
       links: [
         httpBatchLink({
-          url: `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"}/trpc`,
+          url: apiUrl("/trpc"),
           transformer: superjson,
           async headers() {
             const token = await getAccessToken()

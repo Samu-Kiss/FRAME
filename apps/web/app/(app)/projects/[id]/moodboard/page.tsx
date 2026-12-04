@@ -5,6 +5,7 @@ import { ImagePlus, Palette, StickyNote, Link2, Trash2, LayoutGrid, Move } from 
 import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { getAccessToken } from "@/lib/supabase"
 import { parseApiError } from "@/lib/errors"
+import { apiUrl, safeHttpUrl } from "@/lib/apiUrl"
 import { Button, ErrorNote, Select, Spinner } from "@/components/ui"
 import { SMPTE } from "@/lib/theme"
 
@@ -66,7 +67,7 @@ function BoardView({ projectId, board, onError }: { projectId: string; board: Bo
       form.append("projectId", projectId)
       form.append("scope", "moodboard")
       form.append("file", file)
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4001"}/upload`, {
+      const res = await fetch(apiUrl("/upload"), {
         method: "POST",
         headers: token ? { authorization: `Bearer ${token}` } : {},
         body: form,
@@ -238,9 +239,10 @@ function ItemCard({ item, fill = false, onDelete }: { item: Item; fill?: boolean
         </div>
       ) : (
         <a
-          href={item.content ?? "#"}
+          /* http(s) only — legacy rows could hold javascript:/data: URLs */
+          href={safeHttpUrl(item.content)}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="flex h-full flex-col justify-between p-3 hover:bg-surface-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
