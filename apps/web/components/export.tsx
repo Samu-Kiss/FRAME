@@ -5,12 +5,35 @@ import { trpc } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 
 const POLL_MS = 1500
+/** Polling slows down (not stops) while the tab is hidden. */
+const HIDDEN_POLL_MS = 10_000
+/** Give up client-side after this long; the API's sweeper fails stale rows at 15 min. */
+export const EXPORT_CLIENT_DEADLINE_MS = 10 * 60_000
+
+/** True while the document is visible (SSR-safe). */
+function usePageVisible(): boolean {
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden")
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState !== "hidden")
+    document.addEventListener("visibilitychange", onChange)
+    return () => document.removeEventListener("visibilitychange", onChange)
+  }, [])
+  return visible
+}
+
+/** Poll interval for a job, or false to stop. Pure — exported for tests. */
+export function exportPollInterval(state: string | undefined, startedAt: number, now: number, visible: boolean): number | false {
+  if (state === "completed" || state === "failed") return false
+  if (now - startedAt > EXPORT_CLIENT_DEADLINE_MS) return false
+  return visible ? POLL_MS : HIDDEN_POLL_MS
+}
 
 /**
  * Wraps `exports.request` for both API modes (§2.14):
  * - sync (no Redis): the response carries `url` → open it right away.
  * - queued (BullMQ): the response carries only `jobId` → poll `exports.status`
- *   every 1.5s, expose progress, then open the file (or report the error).
+ *   every 1.5s (10s while the tab is hidden), expose progress, then open the
+ *   file (or report the error). Gives up after EXPORT_CLIENT_DEADLINE_MS.
  *
  * `isPending` stays true for the whole lifecycle, so buttons can keep using it.
  */
@@ -25,6 +48,8 @@ export function useExport({
 }) {
   const utils = trpc.useUtils()
   const [jobId, setJobId] = useState<string | null>(null)
+  const [jobStartedAt, setJobStartedAt] = useState(0)
+  const visible = usePageVisible()
   const [readyUrl, setReadyUrl] = useState<string | null>(null)
   const callbacks = useRef({ onError, onDone })
   callbacks.current = { onError, onDone }
@@ -55,6 +80,7 @@ export function useExport({
         deliver(r.url)
       } else {
         setJobId(r.jobId)
+        setJobStartedAt(Date.now())
         void utils.exports.list.invalidate({ projectId })
       }
     },
@@ -65,16 +91,25 @@ export function useExport({
     { projectId, jobId: jobId ?? "" },
     {
       enabled: jobId !== null,
-      refetchInterval: (query) => {
-        const s = query.state.data?.state
-        return s === "completed" || s === "failed" ? false : POLL_MS
-      },
-      refetchIntervalInBackground: true,
+      refetchInterval: (query) => exportPollInterval(query.state.data?.state, jobStartedAt, Date.now(), visible),
+      refetchIntervalInBackground: true, // slowed via `visible`, not stopped: the job keeps running server-side
       refetchOnWindowFocus: false,
       gcTime: 0,
       retry: 2,
     },
   )
+
+  // Client deadline: stop polling and report a timeout even if the server
+  // never reaches a terminal state.
+  useEffect(() => {
+    if (!jobId) return
+    const remaining = jobStartedAt + EXPORT_CLIENT_DEADLINE_MS - Date.now()
+    const timer = setTimeout(() => {
+      setJobId(null)
+      fail(parseApiError(new Error("EXPORT_TIMED_OUT")))
+    }, Math.max(0, remaining))
+    return () => clearTimeout(timer)
+  }, [jobId, jobStartedAt, fail])
 
   useEffect(() => {
     if (!jobId) return

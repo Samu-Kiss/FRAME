@@ -16,6 +16,7 @@ const UI_MESSAGES: Record<string, string> = {
   RATE_LIMITED: "You're going a bit fast. Please wait a moment and try again.",
   EXPORT_QUEUE_UNAVAILABLE: "The export service is unavailable right now. Please try again shortly.",
   EXPORT_FAILED: "The export failed. Please try again.",
+  EXPORT_TIMED_OUT: "The export took too long and was cancelled. Please try again.",
   "ENTITY_NOT_FOUND:exportJob": "That export could not be found.",
   "ENTITY_REQUIRED:productionDay": "Select a production day first.",
   "ENTITY_REQUIRED:shot": "Select a shot first.",

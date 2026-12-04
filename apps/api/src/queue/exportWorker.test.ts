@@ -15,7 +15,8 @@ vi.mock("bullmq", () => ({
 vi.mock("@frame/db", () => ({ prisma: {} }))
 vi.mock("../services/exportRunner.js", () => ({ renderAndUpload: mocks.renderAndUpload }))
 
-import { processExportJob } from "./exportWorker.js"
+import { processExportJob, markJobFailed } from "./exportWorker.js"
+import { DomainError } from "../services/errors.js"
 
 const ROW = {
   id: "job_1",
@@ -128,5 +129,78 @@ describe("processExportJob", () => {
       message: "ENTITY_REQUIRED:shot",
     })
     expect(statuses(db)).toEqual(["PROCESSING", "FAILED"])
+  })
+})
+
+describe("processExportJob — DomainError + terminal rows", () => {
+  it("permanent DomainError is not retried and marks the row FAILED", async () => {
+    mocks.renderAndUpload.mockRejectedValueOnce(new DomainError("PNG_RENDERER_UNAVAILABLE", { permanent: true }))
+    const db = makeDb()
+    await expect(processExportJob(makeJob({ attemptsMade: 0, attempts: 3 }), db as never)).rejects.toMatchObject({
+      name: "UnrecoverableError",
+      message: "PNG_RENDERER_UNAVAILABLE",
+    })
+    expect(statuses(db)).toEqual(["PROCESSING", "FAILED"])
+  })
+
+  it("transient DomainError is rethrown for retry", async () => {
+    mocks.renderAndUpload.mockRejectedValueOnce(new DomainError("SLATE_PNG_FAILED", { detail: "exit 1" }))
+    const db = makeDb()
+    const err = await processExportJob(makeJob({ attemptsMade: 0, attempts: 3 }), db as never).catch((e: Error) => e)
+    expect(err).toBeInstanceOf(DomainError)
+    expect(statuses(db)).toEqual(["PROCESSING"])
+  })
+
+  it("persists storagePath so the URL can be re-signed on read", async () => {
+    mocks.renderAndUpload.mockResolvedValueOnce({ url: "u", filename: "f", storagePath: "exports/p1/f" })
+    const db = makeDb()
+    await processExportJob(makeJob(), db as never)
+    const done = db.exportJob.update.mock.calls.at(-1) as unknown as [{ data: Record<string, unknown> }]
+    expect(done[0].data).toMatchObject({ status: "DONE", storagePath: "exports/p1/f" })
+  })
+
+  it("skips rows already swept/failed instead of rendering behind the user's back", async () => {
+    const db = makeDb(undefined, { ...ROW, status: "FAILED" })
+    await expect(processExportJob(makeJob(), db as never)).rejects.toMatchObject({ name: "UnrecoverableError" })
+    expect(mocks.renderAndUpload).not.toHaveBeenCalled()
+    expect(db.exportJob.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("markJobFailed (worker 'failed' handler)", () => {
+  const job = (over: { attemptsMade?: number; attempts?: number; finishedOn?: number } = {}) => ({
+    data: { exportJobId: "job_1", format: "pdf" as const },
+    attemptsMade: over.attemptsMade ?? 1,
+    opts: { attempts: over.attempts ?? 3 },
+    finishedOn: over.finishedOn,
+  })
+  const dbWith = () => ({ exportJob: { updateMany: vi.fn(async () => ({ count: 1 })) } })
+
+  it("marks the row FAILED once attempts are exhausted (guarded on non-terminal status)", async () => {
+    const db = dbWith()
+    await expect(markJobFailed(job({ attemptsMade: 3 }), new Error("boom"), db as never)).resolves.toBe(true)
+    expect(db.exportJob.updateMany).toHaveBeenCalledWith({
+      where: { id: "job_1", status: { in: ["QUEUED", "PROCESSING"] } },
+      data: expect.objectContaining({ status: "FAILED", error: "boom" }),
+    })
+  })
+
+  it("marks FAILED for unrecoverable errors and for jobs BullMQ finished", async () => {
+    const unrecoverable = Object.assign(new Error("x"), { name: "UnrecoverableError" })
+    const db = dbWith()
+    await markJobFailed(job({ attemptsMade: 1 }), unrecoverable, db as never)
+    await markJobFailed(job({ attemptsMade: 1, finishedOn: Date.now() }), new Error("stalled"), db as never)
+    expect(db.exportJob.updateMany).toHaveBeenCalledTimes(2)
+  })
+
+  it("leaves the row alone while BullMQ will still retry", async () => {
+    const db = dbWith()
+    await expect(markJobFailed(job({ attemptsMade: 1 }), new Error("hiccup"), db as never)).resolves.toBe(false)
+    expect(db.exportJob.updateMany).not.toHaveBeenCalled()
+  })
+
+  it("ignores events without a job", async () => {
+    const db = dbWith()
+    await expect(markJobFailed(undefined, new Error("x"), db as never)).resolves.toBe(false)
   })
 })

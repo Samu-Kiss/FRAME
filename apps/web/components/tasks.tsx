@@ -16,6 +16,32 @@ export type PersonItem = RouterOutputs["persons"]["list"][number]
 const KANBAN_COLUMNS = ["PENDING", "IN_PROGRESS", "BLOCKED", "DONE"] as const
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"]
 
+/* ── Due dates are calendar dates ──
+   The form stores "YYYY-MM-DD" as UTC midnight. Reading it back in local
+   time shifts it a day earlier west of UTC, so both display and the overdue
+   check work on the UTC calendar date. */
+
+/** "YYYY-MM-DD" of a stored due date (UTC calendar date). */
+export function dueDateKey(dueDate: string | Date): string {
+  return new Date(dueDate).toISOString().slice(0, 10)
+}
+
+/** "YYYY-MM-DD" of the viewer's local today. */
+export function localTodayKey(now: Date = new Date()): string {
+  const m = String(now.getMonth() + 1).padStart(2, "0")
+  const d = String(now.getDate()).padStart(2, "0")
+  return `${now.getFullYear()}-${m}-${d}`
+}
+
+/** Overdue only once the due calendar day has fully passed for the viewer. */
+export function isOverdue(dueDate: string | Date, now: Date = new Date()): boolean {
+  return dueDateKey(dueDate) < localTodayKey(now)
+}
+
+export function formatDueDate(dueDate: string | Date): string {
+  return new Date(dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+}
+
 /* ── Kanban board (shared by the person profile and the project-wide view) ── */
 
 export function TaskBoard({
@@ -75,8 +101,8 @@ export function TaskBoard({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <MonoChip color={TASK_PRIORITY[t.priority]!.color}>{t.priority}</MonoChip>
                     {t.dueDate ? (
-                      <MonoChip color={new Date(t.dueDate) < new Date() && col !== "DONE" ? SMPTE.red : "#6B6B6B"}>
-                        {new Date(t.dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                      <MonoChip color={isOverdue(t.dueDate) && col !== "DONE" ? SMPTE.red : "#6B6B6B"}>
+                        {formatDueDate(t.dueDate)}
                       </MonoChip>
                     ) : null}
                     {t.linkedEntityType ? <MonoChip color={SMPTE.cyan}>{t.linkedEntityType}</MonoChip> : null}
@@ -261,7 +287,8 @@ export function NewTaskModal({
             title: form.title,
             description: form.description ? toRichText(form.description) : undefined,
             priority: form.priority as never,
-            dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : undefined,
+            // "YYYY-MM-DD" parses as UTC midnight — the calendar date, timezone-free
+            dueDate: form.dueDate ? new Date(`${form.dueDate}T00:00:00.000Z`).toISOString() : undefined,
           })
         }}
       >
