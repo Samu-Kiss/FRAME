@@ -8,6 +8,7 @@ import {
   rateLimitKey,
   trpcPaths,
   trpcRateLimitBody,
+  trpcPayloadTooLargeBody,
 } from "./rateLimit.js"
 
 function makeLimiter(limit: number, windowMs = 60_000) {
@@ -111,15 +112,30 @@ describe("RateLimiter", () => {
 })
 
 describe("helpers", () => {
-  it("clientIp prefers the first X-Forwarded-For hop", () => {
-    const h = new Headers({ "x-forwarded-for": " 203.0.113.7 , 10.0.0.1", "x-real-ip": "10.0.0.2" })
-    expect(clientIp(h, "127.0.0.1")).toBe("203.0.113.7")
-  })
-
-  it("clientIp falls back to X-Real-IP, then socket, then 'unknown'", () => {
-    expect(clientIp(new Headers({ "x-real-ip": "10.0.0.2" }), "127.0.0.1")).toBe("10.0.0.2")
+  it("clientIp ignores forwarding headers by default (hops = 0)", () => {
+    const h = new Headers({ "x-forwarded-for": "6.6.6.6, 10.0.0.1", "x-real-ip": "7.7.7.7", "fly-client-ip": "8.8.8.8" })
+    expect(clientIp(h, "127.0.0.1")).toBe("127.0.0.1")
     expect(clientIp(new Headers(), "127.0.0.1")).toBe("127.0.0.1")
     expect(clientIp(new Headers())).toBe("unknown")
+  })
+
+  it("clientIp takes the N-th X-Forwarded-For hop from the right", () => {
+    // client spoofs "6.6.6.6"; the trusted proxy appends the real peer 203.0.113.7
+    const h = new Headers({ "x-forwarded-for": "6.6.6.6 , 203.0.113.7" })
+    expect(clientIp(h, "10.0.0.1", { hops: 1 })).toBe("203.0.113.7")
+    const two = new Headers({ "x-forwarded-for": "6.6.6.6, 203.0.113.7, 10.0.0.9" })
+    expect(clientIp(two, "10.0.0.1", { hops: 2 })).toBe("203.0.113.7")
+    // fewer entries than hops → left-most available
+    expect(clientIp(new Headers({ "x-forwarded-for": "203.0.113.7" }), "10.0.0.1", { hops: 3 })).toBe("203.0.113.7")
+    // no header → socket
+    expect(clientIp(new Headers(), "10.0.0.1", { hops: 1 })).toBe("10.0.0.1")
+  })
+
+  it("clientIp trusts Fly-Client-IP only in fly mode", () => {
+    const h = new Headers({ "fly-client-ip": "203.0.113.7", "x-forwarded-for": "6.6.6.6" })
+    expect(clientIp(h, "10.0.0.1", { mode: "fly" })).toBe("203.0.113.7")
+    expect(clientIp(h, "10.0.0.1", { mode: "none" })).toBe("10.0.0.1")
+    expect(clientIp(new Headers(), "10.0.0.1", { mode: "fly" })).toBe("10.0.0.1")
   })
 
   it("rateLimitKey prefers the user id", () => {
@@ -152,6 +168,17 @@ describe("helpers", () => {
     const single = trpcRateLimitBody(["a.b"], false) as { error: { json: { code: number } } }
     expect(single.error.json.code).toBe(-32029)
   })
+
+  it("trpcPayloadTooLargeBody is a tRPC-shaped 413", () => {
+    const single = trpcPayloadTooLargeBody(["script.update"], false) as {
+      error: { json: { message: string; code: number; data: { code: string; httpStatus: number; path: string } } }
+    }
+    expect(single.error.json).toEqual({
+      message: "PAYLOAD_TOO_LARGE",
+      code: -32413,
+      data: { code: "PAYLOAD_TOO_LARGE", httpStatus: 413, path: "script.update" },
+    })
+  })
 })
 
 describe("rateLimit middleware", () => {
@@ -164,7 +191,7 @@ describe("rateLimit middleware", () => {
     const a = new Hono()
     a.use(
       "*",
-      rateLimit({ limiter, enabled, key: (c) => clientIp(c.req.raw.headers) })
+      rateLimit({ limiter, enabled, key: (c) => clientIp(c.req.raw.headers, undefined, { hops: 1 }) })
     )
     a.get("/", (c) => c.text("ok"))
     return a

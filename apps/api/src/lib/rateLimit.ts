@@ -116,17 +116,40 @@ export class RateLimiter {
 
 // ── Helpers ────────────────────────────────────────────────────
 
+export interface TrustProxyOptions {
+  /**
+   * Number of trusted reverse proxies in front of the API, each appending the
+   * address it saw to X-Forwarded-For. 0 (default) ignores the header.
+   */
+  hops?: number
+  /** "fly" → use the Fly-Client-IP header set by Fly's edge proxy. */
+  mode?: "none" | "fly"
+}
+
 /**
- * Client IP: first hop of X-Forwarded-For (set by the platform proxy on
- * Railway/Fly/Vercel), then X-Real-IP, then the socket address fallback.
+ * Client IP for rate limiting. Never trusts client-controlled headers by
+ * default: the left-most X-Forwarded-For entry is whatever the client sent.
+ *
+ * - mode "fly": Fly-Client-IP (Fly's edge overwrites it), else as below.
+ * - hops = N > 0: the N-th X-Forwarded-For entry from the right, i.e. the
+ *   address seen by the outermost trusted proxy. If the header has fewer
+ *   entries than N, the left-most one is used.
+ * - hops = 0: the socket address.
  */
-export function clientIp(headers: Headers, fallback?: string): string {
-  const xff = headers.get("x-forwarded-for")
-  const first = xff?.split(",")[0]?.trim()
-  if (first) return first
-  const real = headers.get("x-real-ip")?.trim()
-  if (real) return real
-  return fallback || "unknown"
+export function clientIp(headers: Headers, socketIp?: string, opts: TrustProxyOptions = {}): string {
+  const hops = opts.hops ?? 0
+  if (opts.mode === "fly") {
+    const fly = headers.get("fly-client-ip")?.trim()
+    if (fly) return fly
+  }
+  if (hops > 0) {
+    const chain = (headers.get("x-forwarded-for") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (chain.length) return chain[Math.max(0, chain.length - hops)]!
+  }
+  return socketIp || "unknown"
 }
 
 /** Limiter key: authenticated user id when known, otherwise client IP. */
@@ -159,21 +182,48 @@ export function rateLimitHeaders(r: RateLimitResult, now = Date.now()): Record<s
 export const RATE_LIMITED = "RATE_LIMITED"
 
 /**
- * A tRPC-shaped 429 body (superjson envelope) so the tRPC client surfaces a
- * normal TRPCClientError with message RATE_LIMITED for every call in a batch.
+ * A tRPC-shaped error body (superjson envelope) so the tRPC client surfaces a
+ * normal TRPCClientError for every call in a batch.
  */
-export function trpcRateLimitBody(paths: string[], batched: boolean) {
+export function trpcErrorBody(
+  paths: string[],
+  batched: boolean,
+  err: { message: string; code: string; jsonRpcCode: number; httpStatus: number },
+) {
   const one = (path: string) => ({
     error: {
       json: {
-        message: RATE_LIMITED,
-        code: -32029,
-        data: { code: "TOO_MANY_REQUESTS", httpStatus: 429, path },
+        message: err.message,
+        code: err.jsonRpcCode,
+        data: { code: err.code, httpStatus: err.httpStatus, path },
       },
     },
   })
   if (batched) return (paths.length ? paths : [""]).map(one)
   return one(paths[0] ?? "")
+}
+
+/** tRPC-shaped 429 body with message RATE_LIMITED. */
+export function trpcRateLimitBody(paths: string[], batched: boolean) {
+  return trpcErrorBody(paths, batched, {
+    message: RATE_LIMITED,
+    code: "TOO_MANY_REQUESTS",
+    jsonRpcCode: -32029,
+    httpStatus: 429,
+  })
+}
+
+/** Message for request bodies over the configured limit. */
+export const PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
+
+/** tRPC-shaped 413 body with message PAYLOAD_TOO_LARGE. */
+export function trpcPayloadTooLargeBody(paths: string[], batched: boolean) {
+  return trpcErrorBody(paths, batched, {
+    message: PAYLOAD_TOO_LARGE,
+    code: "PAYLOAD_TOO_LARGE",
+    jsonRpcCode: -32413,
+    httpStatus: 413,
+  })
 }
 
 // ── Hono middleware ────────────────────────────────────────────
