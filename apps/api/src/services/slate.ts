@@ -1,4 +1,5 @@
 import { prisma } from "@frame/db"
+import { notFound } from "./errors.js"
 
 // SlateConfig resolver (§4.11): auto fields pull from the linked data,
 // manual fields echo what the user typed. Pure data — the PDF/PNG/preview
@@ -53,17 +54,17 @@ export const DEFAULT_SLATE_CONFIG: SlateConfig = {
 }
 
 export async function resolveSlate(projectId: string, shotId: string) {
-  const shot = await prisma.shot.findUniqueOrThrow({
+  const shot = await prisma.shot.findUnique({
     where: { id: shotId },
     include: {
       scene: { select: { number: true, projectId: true } },
       equipment: { include: { equipment: { select: { name: true, type: true } } } },
     },
   })
-  if (shot.projectId !== projectId) throw new Error("ENTITY_NOT_FOUND:shot")
+  if (!shot || shot.projectId !== projectId) throw notFound("shot")
 
   const [project, persons, nextDay] = await Promise.all([
-    prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { title: true } }),
+    prisma.project.findUnique({ where: { id: projectId }, select: { title: true } }),
     prisma.person.findMany({
       where: { projectId, department: { in: ["DIRECTION", "PHOTOGRAPHY"] } },
       select: { name: true, role: true, department: true },
@@ -74,6 +75,8 @@ export async function resolveSlate(projectId: string, shotId: string) {
       select: { date: true },
     }),
   ])
+
+  if (!project) throw notFound("project")
 
   const director = persons.find((p) => p.department === "DIRECTION" && /director\b/i.test(p.role) && !/asist|assist/i.test(p.role))
   const dop = persons.find((p) => p.department === "PHOTOGRAPHY" && /(fotograf|photo|d\.?o\.?p|dp\b)/i.test(p.role))
