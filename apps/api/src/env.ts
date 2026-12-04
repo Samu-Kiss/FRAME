@@ -36,4 +36,13 @@ export const env = {
   RATE_LIMIT_MAX: int("RATE_LIMIT_MAX", 300),
   /** Expensive endpoints (exports, slate render, upload, breakdown, weather) per endpoint per user/IP per window. */
   RATE_LIMIT_EXPENSIVE_MAX: int("RATE_LIMIT_EXPENSIVE_MAX", 20),
+
+  // Optional AI breakdown (services/breakdownAi.ts). Enabled only when the key
+  // is set. Getters so the values are read lazily (and stay out of logs).
+  get ANTHROPIC_API_KEY() { return process.env.ANTHROPIC_API_KEY || undefined },
+  get ANTHROPIC_MODEL() { return process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5" },
+  get ANTHROPIC_TIMEOUT_MS() {
+    const ms = Number(process.env.ANTHROPIC_TIMEOUT_MS)
+    return Number.isFinite(ms) && ms > 0 ? ms : 60_000
+  },
 }

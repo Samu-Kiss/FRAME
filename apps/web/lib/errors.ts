@@ -6,6 +6,7 @@ const UI_MESSAGES: Record<string, string> = {
     "You reached your plan's collaborator limit. Upgrade to add more members.",
   "PLAN_LIMIT_EXCEEDED:export_type": "This export format is not included in your plan.",
   "PLAN_LIMIT_EXCEEDED:exports_per_day": "You reached today's export limit for your plan.",
+  "PLAN_LIMIT_EXCEEDED:ai_breakdown": "The AI breakdown is included in the Pro and Team plans.",
   NOT_A_MEMBER: "You are not a member of this project.",
   PRODUCTION_DAY_EXISTS: "A production day already exists for that date.",
   CANNOT_REMOVE_OWNER: "The project owner cannot be removed.",

@@ -13,6 +13,7 @@ export interface PlanConfig {
   slateGenerator: boolean
   advancedExports: boolean
   granularPermissions: boolean
+  aiBreakdown: boolean // LLM script breakdown (also needs ANTHROPIC_API_KEY server-side)
 }
 
 export const PLAN_LIMITS: Record<PlanTier, PlanConfig> = {
@@ -26,6 +27,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanConfig> = {
     slateGenerator: false,
     advancedExports: false,
     granularPermissions: false,
+    aiBreakdown: false,
   },
   PRO: {
     maxActiveProjects: Infinity,
@@ -37,6 +39,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanConfig> = {
     slateGenerator: true,
     advancedExports: true,
     granularPermissions: false,
+    aiBreakdown: true,
   },
   TEAM: {
     maxActiveProjects: Infinity,
@@ -48,6 +51,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanConfig> = {
     slateGenerator: true,
     advancedExports: true,
     granularPermissions: true,
+    aiBreakdown: true,
   },
 }
 

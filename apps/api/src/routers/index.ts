@@ -39,6 +39,7 @@ export const appRouter = router({
         granularPermissions: limits.granularPermissions,
         slateGenerator: limits.slateGenerator,
         advancedExports: limits.advancedExports,
+        aiBreakdown: limits.aiBreakdown,
         exports: limits.exports,
       },
     }

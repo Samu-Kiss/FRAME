@@ -1,16 +1,49 @@
 import { z } from "zod"
-import { router, projectProcedure, requirePermission } from "../trpc.js"
-import { breakdownScript } from "../services/breakdown.js"
+import { TRPCError } from "@trpc/server"
+import type { PlanTier } from "@frame/db"
+import { router, authedProcedure, projectProcedure, requirePermission } from "../trpc.js"
+import { breakdownScript, type BreakdownResult } from "../services/breakdown.js"
+import { aiBreakdownScript, breakdownResultSchema, isAiBreakdownConfigured } from "../services/breakdownAi.js"
+import { PLAN_LIMITS } from "../config/plans.js"
+
+const modeSchema = z.enum(["rules", "ai"]).default("rules")
+
+// Plan gate for the LLM breakdown (§2.13 pattern — the API is the real gate)
+function assertAiAllowed(plan: PlanTier) {
+  if (!PLAN_LIMITS[plan].aiBreakdown) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_LIMIT_EXCEEDED:ai_breakdown" })
+  }
+}
 
 function rt(text: string) {
   return { type: "doc", content: [{ type: "paragraph", content: text ? [{ type: "text", text }] : [] }] }
 }
 
 export const breakdownRouter = router({
-  // Parse the project's script into draft scenes — no writes (§1.10 auto-breakdown)
-  preview: projectProcedure.query(async ({ ctx, input }) => {
+  // Whether the AI breakdown can be offered to this user: server configured
+  // (ANTHROPIC_API_KEY) AND the user's plan includes it.
+  capabilities: authedProcedure.query(({ ctx }) => {
+    const aiConfigured = isAiBreakdownConfigured()
+    const aiPlanAllowed = ctx.limits.aiBreakdown
+    return { ai: aiConfigured && aiPlanAllowed, aiConfigured, aiPlanAllowed }
+  }),
+
+  // Parse the project's script into draft scenes — no writes (§1.10 auto-breakdown).
+  // mode "ai" runs the LLM breakdown, falling back to the rule-based parser on any error.
+  preview: projectProcedure.input(z.object({ mode: modeSchema })).query(async ({ ctx, input }) => {
+    if (input.mode === "ai") assertAiAllowed(ctx.plan)
     const script = await ctx.prisma.script.findUnique({ where: { projectId: input.projectId } })
-    const result = script ? breakdownScript(script.content) : { scenes: [], characters: [] }
+    let result: BreakdownResult = { scenes: [], characters: [] }
+    let source: "rules" | "ai" = "rules"
+    let fallbackReason: string | undefined
+    if (script && input.mode === "ai") {
+      const outcome = await aiBreakdownScript(script.content)
+      result = outcome.result
+      source = outcome.source
+      fallbackReason = outcome.fallbackReason
+    } else if (script) {
+      result = breakdownScript(script.content)
+    }
 
     // Flag which scenes / characters already exist so the UI can show "new" vs "existing"
     const [existingScenes, existingPersons] = await Promise.all([
@@ -21,6 +54,12 @@ export const breakdownRouter = router({
     const personNames = new Set(existingPersons.map((p) => p.name.toLowerCase()))
 
     return {
+      mode: input.mode,
+      source,
+      fallbackReason,
+      // Raw result — the client echoes it back to applyBreakdown in AI mode so
+      // what gets applied is exactly what the user reviewed (no second LLM call).
+      result,
       scenes: result.scenes.map((s) => ({ ...s, exists: sceneTitles.has(s.location.toLowerCase()) })),
       characters: result.characters.map((name) => ({ name, exists: personNames.has(name.toLowerCase()) })),
     }
@@ -32,12 +71,19 @@ export const breakdownRouter = router({
         projectId: z.string(),
         createScenes: z.boolean().default(true),
         createCharacters: z.boolean().default(true),
+        mode: modeSchema,
+        // AI mode: the reviewed preview result. Omitted → the AI breakdown is re-run.
+        result: breakdownResultSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (input.mode === "ai") assertAiAllowed(ctx.plan)
       const script = await ctx.prisma.script.findUnique({ where: { projectId: input.projectId } })
       if (!script) return { scenesCreated: 0, charactersCreated: 0 }
-      const parsed = breakdownScript(script.content)
+      const parsed: BreakdownResult =
+        input.mode === "ai"
+          ? input.result ?? (await aiBreakdownScript(script.content)).result
+          : breakdownScript(script.content)
 
       let scenesCreated = 0
       let charactersCreated = 0
