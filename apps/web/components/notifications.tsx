@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Bell, AtSign, MessageSquare, CheckSquare, Check } from "lucide-react"
 import { trpc } from "@/lib/trpc"
+import { useNotificationsLiveSync } from "@/lib/realtime"
 import { Avatar } from "@/components/ui"
 import { useI18n } from "@/lib/i18n"
 import { SMPTE } from "@/lib/theme"
@@ -49,8 +50,10 @@ export function NotificationBell() {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  // light polling keeps the badge fresh without realtime infra (MVP+)
-  const query = trpc.notifications.list.useQuery(undefined, { refetchInterval: 30_000 })
+  // Pushed live via Realtime postgres_changes; the slow poll is only a
+  // safety net for when the realtime connection is unavailable.
+  useNotificationsLiveSync()
+  const query = trpc.notifications.list.useQuery(undefined, { refetchInterval: 5 * 60_000 })
   const markRead = trpc.notifications.markRead.useMutation({ onSuccess: () => utils.notifications.list.invalidate() })
   const markAll = trpc.notifications.markAllRead.useMutation({ onSuccess: () => utils.notifications.list.invalidate() })
 
