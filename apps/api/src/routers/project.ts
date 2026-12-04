@@ -321,6 +321,10 @@ export const projectRouter = router({
       if (project?.ownerId === member.userId) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "CANNOT_REMOVE_OWNER" })
       }
+      // A non-admin manager can't remove admins or other managers.
+      if (!ctx.permissions.isAdmin && (member.isAdmin || hasManagerFlags(member.permissions))) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_ESCALATE" })
+      }
       await ctx.prisma.projectMember.delete({ where: { id: input.memberId } })
       return { ok: true }
     }),
