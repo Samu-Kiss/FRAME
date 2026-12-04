@@ -20,7 +20,7 @@ same code against **Supabase cloud + Vercel (web) + Railway/Fly (api)**.
 
 ## Local setup
 
-Prerequisites: Node 20+, pnpm, Docker Desktop.
+Prerequisites: Node 22.9+, pnpm, Docker Desktop.
 
 ```bash
 pnpm install
