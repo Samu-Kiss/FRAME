@@ -12,6 +12,7 @@ import { env } from "../env.js"
 export const EXPENSIVE_PROCEDURES: ReadonlySet<string> = new Set([
   "exports.request",
   "breakdown.preview",
+  "breakdown.previewAi",
   "breakdown.applyBreakdown",
   "weather.forecast",
 ])

@@ -5,6 +5,7 @@ import {
 } from "@frame/validators"
 import { router, projectProcedure } from "../trpc.js"
 import { assertInProject } from "./structure.js"
+import { assertAllInProject } from "../lib/projectScope.js"
 
 const boardInclude = {
   items: {
@@ -42,6 +43,7 @@ export const moodboardRouter = router({
 
   addItem: projectProcedure.input(moodboardItemCreateSchema).mutation(async ({ ctx, input }) => {
     await assertBoardInProject(ctx, input.boardId, input.projectId)
+    await assertAllInProject(ctx.prisma, "asset", [input.assetId], input.projectId)
     const last = await ctx.prisma.moodboardItem.findFirst({
       where: { boardId: input.boardId },
       orderBy: { order: "desc" },

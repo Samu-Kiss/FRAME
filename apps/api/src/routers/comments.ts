@@ -52,8 +52,15 @@ export const commentsRouter = router({
     })
 
     // Notify: mentioned users, plus anyone else who commented on this entity.
+    // Only past commenters who are STILL project members — a removed member
+    // must not keep receiving activity from the project.
     const priorCommenters = await ctx.prisma.comment.findMany({
-      where: { projectId: input.projectId, entityType: input.entityType, entityId: input.entityId },
+      where: {
+        projectId: input.projectId,
+        entityType: input.entityType,
+        entityId: input.entityId,
+        user: { projectMembers: { some: { projectId: input.projectId } } },
+      },
       select: { userId: true },
       distinct: ["userId"],
     })

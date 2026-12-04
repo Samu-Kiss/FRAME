@@ -21,6 +21,10 @@ export const slateRouter = router({
   saveConfig: requirePermission("canEditShotlist")
     .input(slateSaveSchema)
     .mutation(async ({ ctx, input }) => {
+      // Slate generator is a paid feature of the project owner's plan (§2.13)
+      if (!ctx.projectLimits.slateGenerator) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_LIMIT_EXCEEDED:slate_generator" })
+      }
       await assertInProject(ctx.prisma.shot, input.shotId, input.projectId, "shot")
       await ctx.prisma.shot.update({
         where: { id: input.shotId },

@@ -15,9 +15,10 @@ export async function notify(
     message: string
   }
 ) {
-  const recipients = [...new Set(params.recipientIds)].filter((id) => id && id !== params.actorId)
-  if (recipients.length === 0) return
+  // The whole body is guarded: callers `void` this, so it must never reject.
   try {
+    const recipients = [...new Set(params.recipientIds)].filter((id) => id && id !== params.actorId)
+    if (recipients.length === 0) return
     await prisma.notification.createMany({
       data: recipients.map((userId) => ({
         projectId: params.projectId,

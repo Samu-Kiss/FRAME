@@ -78,8 +78,18 @@ export const projectProcedure = authedProcedure
   .use(async ({ ctx, input, next }) => {
     const membership = await ctx.prisma.projectMember.findUnique({
       where: { projectId_userId: { projectId: input.projectId, userId: ctx.dbUser.id } },
+      include: { project: { select: { ownerId: true, owner: { select: { plan: true } } } } },
     })
     if (!membership) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_A_MEMBER" })
+
+    // Project-scoped limits (collaborators, granular permissions, exports,
+    // AI breakdown, slate) follow the PROJECT OWNER's plan — a FREE
+    // collaborator on a TEAM project gets TEAM features there, and a PRO
+    // member can't unlock PRO features on a FREE owner's project.
+    // `ctx.limits` stays the caller's plan for account-level limits.
+    const projectPlan = (membership.project?.owner?.plan ?? ctx.plan) as PlanTier
+    const projectLimits: PlanConfig = PLAN_LIMITS[projectPlan]
+    const projectOwnerId: string | undefined = membership.project?.ownerId
 
     const parsed = permissionSetSchema.safeParse(membership.permissions)
     const permissions: PermissionSet = parsed.success
@@ -93,7 +103,7 @@ export const projectProcedure = authedProcedure
         }
     if (membership.isAdmin) permissions.isAdmin = true
 
-    return next({ ctx: { ...ctx, membership, permissions } })
+    return next({ ctx: { ...ctx, membership, permissions, projectPlan, projectLimits, projectOwnerId } })
   })
 
 // ── 3. Specific permission guards (§2.5) ───────────────────────
