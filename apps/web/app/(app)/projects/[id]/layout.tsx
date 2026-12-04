@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/ui"
 import { PresenceBar } from "@/components/presence"
 import { Tour, useTour, hasSeenTour } from "@/components/tour"
 import { useI18n } from "@/lib/i18n"
+import { useProjectLiveSync } from "@/lib/realtime"
 import { PROJECT_STATUS, SMPTE } from "@/lib/theme"
 
 const NAV = [
@@ -43,6 +44,9 @@ export default function ProjectLayout({
   const { t } = useI18n()
   const tour = useTour()
   const base = `/projects/${id}`
+
+  // Collaborators' edits land live: postgres_changes → tRPC invalidation.
+  useProjectLiveSync(id)
 
   // First visit to a project → auto-launch the guided tour once.
   useEffect(() => {
