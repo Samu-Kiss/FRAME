@@ -1,7 +1,7 @@
 "use client"
 
 import { use, useEffect, useRef, useState } from "react"
-import { Download, Wand2 } from "lucide-react"
+import { Download, Sparkles, Wand2 } from "lucide-react"
 import { useEditor, EditorContent } from "@tiptap/react"
 import Document from "@tiptap/extension-document"
 import Text from "@tiptap/extension-text"
@@ -34,6 +34,10 @@ function ScriptEditor({
   const [saved, setSaved] = useState<"saved" | "saving" | "dirty">("saved")
   const [activeType, setActiveType] = useState<ScreenplayType>("sceneHeading")
   const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const [aiBreakdownOpen, setAiBreakdownOpen] = useState(false)
+  // AI breakdown is offered only when the API has a key AND the plan includes it
+  const capabilities = trpc.breakdown.capabilities.useQuery(undefined, { staleTime: 5 * 60_000 })
+  const aiAvailable = capabilities.data?.ai ?? false
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const update = trpc.script.update.useMutation({
@@ -82,6 +86,11 @@ function ScriptEditor({
           <Button variant="ghost" onClick={() => setBreakdownOpen(true)}>
             <span className="flex items-center gap-1.5"><Wand2 size={12} /> Auto-breakdown</span>
           </Button>
+          {aiAvailable ? (
+            <Button variant="ghost" onClick={() => setAiBreakdownOpen(true)}>
+              <span className="flex items-center gap-1.5"><Sparkles size={12} /> Breakdown con IA</span>
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             disabled={requestExport.isPending}
@@ -94,7 +103,10 @@ function ScriptEditor({
         </div>
       </div>
 
-      <BreakdownModal projectId={projectId} open={breakdownOpen} onClose={() => setBreakdownOpen(false)} />
+      <BreakdownModal projectId={projectId} mode="rules" open={breakdownOpen} onClose={() => setBreakdownOpen(false)} />
+      {aiAvailable ? (
+        <BreakdownModal projectId={projectId} mode="ai" open={aiBreakdownOpen} onClose={() => setAiBreakdownOpen(false)} />
+      ) : null}
 
       {/* Block type toolbar — Tab cycles, Ctrl+1..6 jumps */}
       <div className="mb-4 flex flex-wrap gap-1.5">
@@ -131,9 +143,35 @@ function ScriptEditor({
 
 /* ── Auto-breakdown: parse the script into draft scenes + characters ── */
 
-function BreakdownModal({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
+const ELEMENT_LABELS = [
+  ["props", "Props"],
+  ["wardrobe", "Wardrobe"],
+  ["vehicles", "Vehicles"],
+  ["sfx", "SFX"],
+  ["makeup", "Makeup"],
+  ["extras", "Extras"],
+] as const
+
+function BreakdownModal({
+  projectId,
+  mode,
+  open,
+  onClose,
+}: {
+  projectId: string
+  mode: "rules" | "ai"
+  open: boolean
+  onClose: () => void
+}) {
   const utils = trpc.useUtils()
-  const preview = trpc.breakdown.preview.useQuery({ projectId }, { enabled: open })
+  const isAi = mode === "ai"
+  // AI runs are slow and billed: keep the result until the user explicitly re-runs it
+  const preview = trpc.breakdown.preview.useQuery(
+    { projectId, mode },
+    isAi ? { enabled: open, staleTime: Infinity, retry: false } : { enabled: open },
+  )
+  const aiFellBack = isAi && preview.data?.source === "rules"
+  const previewError = preview.error ? parseApiError(preview.error) : null
   const [error, setError] = useState<string | null>(null)
   const [createScenes, setCreateScenes] = useState(true)
   const [createCharacters, setCreateCharacters] = useState(true)
@@ -154,9 +192,18 @@ function BreakdownModal({ projectId, open, onClose }: { projectId: string; open:
   const newChars = characters.filter((c) => !c.exists).length
 
   return (
-    <Modal title="Auto-breakdown" open={open} onClose={onClose} wide>
-      {preview.isLoading ? (
-        <Spinner />
+    <Modal title={isAi ? "Breakdown con IA" : "Auto-breakdown"} open={open} onClose={onClose} wide>
+      {preview.isLoading || preview.isRefetching ? (
+        <div>
+          <Spinner />
+          {isAi ? (
+            <p className="-mt-14 pb-6 text-center text-[11px] text-muted">
+              Analizando el guion con IA… puede tardar hasta un minuto.
+            </p>
+          ) : null}
+        </div>
+      ) : previewError ? (
+        <ErrorNote message={previewError} />
       ) : done ? (
         <div className="space-y-4 text-center">
           <p className="font-display text-sm font-bold" style={{ color: SMPTE.green }}>
@@ -171,9 +218,25 @@ function BreakdownModal({ projectId, open, onClose }: { projectId: string; open:
         </p>
       ) : (
         <div className="space-y-5">
-          <p className="text-[11px] text-muted">
-            Parsed from your screenplay — scene headings (INT./EXT.), characters and time-of-day. Rule-based, deterministic; nothing is created until you apply.
-          </p>
+          {isAi && !aiFellBack ? (
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-[11px] text-muted">
+                Generated by AI from your screenplay — scenes, characters, time-of-day plus props, wardrobe, vehicles, SFX, makeup and extras. Review it: nothing is created until you apply. Element lists are for reference only.
+              </p>
+              <Button variant="ghost" className="shrink-0" onClick={() => preview.refetch()}>
+                Re-run
+              </Button>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted">
+              Parsed from your screenplay — scene headings (INT./EXT.), characters and time-of-day. Rule-based, deterministic; nothing is created until you apply.
+            </p>
+          )}
+          {aiFellBack ? (
+            <p className="rounded-[3px] border border-smpte-yellow/40 bg-smpte-yellow/10 px-3 py-2 text-xs text-smpte-yellow">
+              The AI breakdown is unavailable right now — showing the rule-based result instead.
+            </p>
+          ) : null}
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
@@ -190,6 +253,14 @@ function BreakdownModal({ projectId, open, onClose }: { projectId: string; open:
                     {s.characters.length ? (
                       <p className="mt-1 text-[10px] text-muted">{s.characters.join(", ")}</p>
                     ) : null}
+                    {ELEMENT_LABELS.map(([key, label]) => {
+                      const items = s[key]
+                      return items?.length ? (
+                        <p key={key} className="mt-0.5 text-[10px] text-faint">
+                          <span className="font-mono uppercase">{label}:</span> {items.join(", ")}
+                        </p>
+                      ) : null
+                    })}
                   </Card>
                 ))}
               </div>
@@ -219,7 +290,14 @@ function BreakdownModal({ projectId, open, onClose }: { projectId: string; open:
           <Button
             className="w-full"
             disabled={apply.isPending || (!createScenes && !createCharacters)}
-            onClick={() => apply.mutate({ projectId, createScenes, createCharacters })}
+            onClick={() =>
+              apply.mutate(
+                preview.data?.source === "ai"
+                  ? // apply exactly what was reviewed — no second AI call
+                    { projectId, createScenes, createCharacters, mode: "ai", result: preview.data.result }
+                  : { projectId, createScenes, createCharacters, mode: "rules" }
+              )
+            }
           >
             {apply.isPending ? "Applying…" : "Apply breakdown"}
           </Button>
