@@ -37,7 +37,7 @@ function ScriptEditor({
   const [breakdownOpen, setBreakdownOpen] = useState(false)
   const [aiBreakdownOpen, setAiBreakdownOpen] = useState(false)
   // AI breakdown is offered only when the API has a key AND the plan includes it
-  const capabilities = trpc.breakdown.capabilities.useQuery(undefined, { staleTime: 5 * 60_000 })
+  const capabilities = trpc.breakdown.capabilities.useQuery({ projectId }, { staleTime: 5 * 60_000 })
   const aiAvailable = capabilities.data?.ai ?? false
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -165,10 +165,33 @@ function BreakdownModal({
   const utils = trpc.useUtils()
   const isAi = mode === "ai"
   // AI runs are slow and billed: keep the result until the user explicitly re-runs it
-  const preview = trpc.breakdown.preview.useQuery(
-    { projectId, mode },
-    isAi ? { enabled: open, staleTime: Infinity, retry: false } : { enabled: open },
-  )
+  // Rules: a cheap query. AI: a mutation (slow + billed) — run once when the
+  // modal first opens, kept until the user explicitly re-runs it.
+  const rulesPreview = trpc.breakdown.preview.useQuery({ projectId }, { enabled: open && !isAi })
+  const aiPreview = trpc.breakdown.previewAi.useMutation()
+  const runAi = aiPreview.mutate
+  const aiStarted = useRef(false)
+  useEffect(() => {
+    if (isAi && open && !aiStarted.current) {
+      aiStarted.current = true
+      runAi({ projectId })
+    }
+  }, [isAi, open, projectId, runAi])
+  const preview = isAi
+    ? {
+        data: aiPreview.data,
+        error: aiPreview.error,
+        isLoading: aiPreview.isPending || aiPreview.isIdle,
+        isRefetching: false,
+        refetch: () => runAi({ projectId }),
+      }
+    : {
+        data: rulesPreview.data,
+        error: rulesPreview.error,
+        isLoading: rulesPreview.isLoading,
+        isRefetching: rulesPreview.isRefetching,
+        refetch: () => void rulesPreview.refetch(),
+      }
   const aiFellBack = isAi && preview.data?.source === "rules"
   const previewError = preview.error ? parseApiError(preview.error) : null
   const [error, setError] = useState<string | null>(null)
