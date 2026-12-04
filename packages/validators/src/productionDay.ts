@@ -53,6 +53,8 @@ export const crewCallSetSchema = z.object({
     personId: z.string().nullable().optional(),
     department: departmentSchema.nullable().optional(),
     callTime: timeSchema,
+  }).refine((c) => (c.personId == null) !== (c.department == null), {
+    message: "A crew call needs exactly one of person or department",
   })).max(500),
 })
 
@@ -65,5 +67,7 @@ export const talentCallSetSchema = z.object({
     makeupCallTime: timeSchema.nullable().optional(),
     onSetTime: timeSchema.nullable().optional(),
     wrapTime: timeSchema.nullable().optional(),
-  })).max(500),
+  })).max(500).refine((calls) => new Set(calls.map((c) => c.personId)).size === calls.length, {
+    message: "Each person can only have one talent call per day",
+  }),
 })

@@ -38,7 +38,7 @@ export const exportsRouter = router({
     .input(exportRequestSchema)
     .mutation(async ({ ctx, input }): Promise<ExportRequestResult> => {
       // Plan gate: export type (§2.13)
-      if (!exportAllowed(ctx.plan, input.type)) {
+      if (!exportAllowed(ctx.projectPlan, input.type)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_LIMIT_EXCEEDED:export_type" })
       }
       const queued = getExportMode() === "queued"
@@ -54,7 +54,7 @@ export const exportsRouter = router({
       // is a UTC calendar day. Count + create run in one transaction holding
       // a per-user advisory lock, so concurrent requests can't both slip
       // under the limit.
-      const limit = ctx.limits.exportsPerDay
+      const limit = ctx.projectLimits.exportsPerDay
       const job = await ctx.prisma.$transaction(async (tx) => {
         if (Number.isFinite(limit)) {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`export-quota:${ctx.dbUser.id}`}, 0))`

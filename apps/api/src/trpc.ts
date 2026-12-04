@@ -7,6 +7,7 @@ import type { Context } from "./context.js"
 import { PLAN_LIMITS, type PlanConfig } from "./config/plans.js"
 import { RATE_LIMITED, rateLimitKey } from "./lib/rateLimit.js"
 import { EXPENSIVE_PROCEDURES, expensiveLimiter } from "./lib/limiters.js"
+import { DomainError, toTRPCError } from "./services/errors.js"
 import { env } from "./env.js"
 
 const t = initTRPC.context<Context>().create({
@@ -36,7 +37,15 @@ export class RateLimitedError extends Error {
   }
 }
 
-const baseProcedure = t.procedure.use(({ ctx, path, next }) => {
+// Services throw transport-agnostic DomainErrors; map them to the right tRPC
+// code (NOT_FOUND / BAD_REQUEST…) for every procedure instead of a 500.
+const domainErrors = t.middleware(async ({ next }) => {
+  const result = await next()
+  if (!result.ok && result.error.cause instanceof DomainError) throw toTRPCError(result.error.cause)
+  return result
+})
+
+const baseProcedure = t.procedure.use(domainErrors).use(({ ctx, path, next }) => {
   if (!env.RATE_LIMIT_ENABLED || !EXPENSIVE_PROCEDURES.has(path)) return next()
   const key = `${rateLimitKey(ctx.user?.id, ctx.ip)}:${path}`
   const result = expensiveLimiter.consume(key)
