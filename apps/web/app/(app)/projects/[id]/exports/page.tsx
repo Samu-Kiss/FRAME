@@ -3,7 +3,7 @@
 import { use, useState } from "react"
 import { Download, FileText, Lock, Loader2 } from "lucide-react"
 import { trpc } from "@/lib/trpc"
-import { parseApiError } from "@/lib/errors"
+import { ExportReadyNote, useExport } from "@/components/export"
 import { Card, EmptyState, ErrorNote, MonoChip, SectionLabel, Spinner } from "@/components/ui"
 import { SMPTE, enumLabel } from "@/lib/theme"
 
@@ -36,17 +36,32 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
   const { id: projectId } = use(params)
   const me = trpc.me.useQuery()
   const days = trpc.productionDay.list.useQuery({ projectId })
-  const jobs = trpc.exports.list.useQuery({ projectId })
+  const jobs = trpc.exports.list.useQuery(
+    { projectId },
+    {
+      // Keep "Recent exports" fresh while a recent job is still queued/running
+      // (queue mode); rows older than 15 min are treated as stale, not polled.
+      refetchInterval: (q) =>
+        q.state.data?.some(
+          (j) =>
+            (j.status === "QUEUED" || j.status === "PROCESSING") &&
+            Date.now() - new Date(j.createdAt).getTime() < 15 * 60_000,
+        )
+          ? 3000
+          : false,
+    },
+  )
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [dayId, setDayId] = useState<string>("")
 
-  const utils = trpc.useUtils()
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => { window.open(r.url, "_blank"); utils.exports.list.invalidate({ projectId }); setPending(null) },
-    onError: (e) => { setError(parseApiError(e)); setPending(null) },
+  // Handles both sync (URL right away) and queued (poll exports.status) modes;
+  // also invalidates exports.list when a job is queued / finishes.
+  const requestExport = useExport({
+    projectId,
+    onDone: () => setPending(null),
+    onError: (message) => { setError(message); setPending(null) },
   })
-
   const advancedAllowed = me.data?.limits.advancedExports ?? false
   const allExports = me.data?.limits.exports
 
@@ -80,6 +95,7 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       <div className="mb-6">
         <SectionLabel label="Call sheet — pick a day" color={SMPTE.blue} />
@@ -122,7 +138,7 @@ export default function ExportsPage({ params }: { params: Promise<{ id: string }
                         className="font-display flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-text transition-colors hover:border-muted disabled:opacity-50"
                       >
                         {pending === key ? <Loader2 size={11} className="animate-spin" /> : <Download size={11} />}
-                        {fmt}
+                        {pending === key && requestExport.progress !== null ? `${fmt} ${requestExport.progress}%` : fmt}
                       </button>
                     )
                   })

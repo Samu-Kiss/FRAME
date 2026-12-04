@@ -12,6 +12,7 @@ import {
   StatusBadge, Avatar, Textarea, SectionLabel,
 } from "@/components/ui"
 import { CommentThread } from "@/components/comments"
+import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 import { SHOT_STATUS, SMPTE, enumLabel } from "@/lib/theme"
 import { toRichText, fromRichText } from "@/lib/richtext"
 
@@ -50,10 +51,7 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
   const onError = (e: unknown) => setError(parseApiError(e))
   const updateShot = trpc.structure.updateShot.useMutation({ onSuccess: invalidate, onError })
   const deleteShot = trpc.structure.deleteShot.useMutation({ onSuccess: invalidate, onError })
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => window.open(r.url, "_blank"),
-    onError,
-  })
+  const requestExport = useExport({ projectId, onError: setError })
   const nameVersion = trpc.changelog.nameVersion.useMutation({
     onSuccess: () => setError(null),
     onError,
@@ -121,14 +119,24 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
             disabled={requestExport.isPending}
             onClick={() => requestExport.mutate({ projectId, type: "SHOT_LIST", format: "pdf" })}
           >
-            <span className="flex items-center gap-1.5"><Download size={12} /> PDF</span>
+            <span className="flex items-center gap-1.5">
+              <Download size={12} />{" "}
+              {requestExport.isPending && requestExport.variables?.format === "pdf"
+                ? exportPendingLabel("PDF…", requestExport.progress)
+                : "PDF"}
+            </span>
           </Button>
           <Button
             variant="ghost"
             disabled={requestExport.isPending}
             onClick={() => requestExport.mutate({ projectId, type: "SHOT_LIST", format: "csv" })}
           >
-            <span className="flex items-center gap-1.5"><Download size={12} /> CSV</span>
+            <span className="flex items-center gap-1.5">
+              <Download size={12} />{" "}
+              {requestExport.isPending && requestExport.variables?.format === "csv"
+                ? exportPendingLabel("CSV…", requestExport.progress)
+                : "CSV"}
+            </span>
           </Button>
           <div className="flex overflow-hidden rounded-[3px] border border-border">
             <button
@@ -176,6 +184,7 @@ export default function ShotlistPage({ params }: { params: Promise<{ id: string 
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       {!tree.data?.length ? (
         <EmptyState title="No acts yet" hint="Structure is Act → Scene → Shot. Start by adding Act 1." />

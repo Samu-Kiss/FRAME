@@ -7,6 +7,7 @@ import { trpc, type RouterOutputs } from "@/lib/trpc"
 import { parseApiError } from "@/lib/errors"
 import { Button, ErrorNote, MonoChip, SectionLabel, Spinner } from "@/components/ui"
 import { SMPTE, SMPTE_LIST } from "@/lib/theme"
+import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 
 type Resolved = RouterOutputs["slate"]["resolve"]
 type FieldCfg = Resolved["config"]["fields"][number]
@@ -47,10 +48,7 @@ function SlateEditor({
     },
     onError: (e) => setError(parseApiError(e)),
   })
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => window.open(r.url, "_blank"),
-    onError: (e) => setError(parseApiError(e)),
-  })
+  const requestExport = useExport({ projectId, onError: setError })
 
   const patch = (i: number, data: Partial<FieldCfg>) => {
     setFields((f) => f.map((x, idx) => (idx === i ? { ...x, ...data } : x)))
@@ -90,18 +88,26 @@ function SlateEditor({
             disabled={requestExport.isPending}
             onClick={() => requestExport.mutate({ projectId, type: "SLATE_PDF", entityId: shotId, format: "pdf" })}
           >
-            <span className="flex items-center gap-1.5"><Download size={12} /> PDF</span>
+            <span className="flex items-center gap-1.5">
+              <Download size={12} />{" "}
+              {requestExport.isPending && requestExport.variables?.type === "SLATE_PDF"
+                ? exportPendingLabel("PDF…", requestExport.progress)
+                : "PDF"}
+            </span>
           </Button>
           <Button
             disabled={requestExport.isPending}
             onClick={() => requestExport.mutate({ projectId, type: "SLATE_PNG", entityId: shotId, format: "png" })}
           >
-            <span className="flex items-center gap-1.5"><Download size={12} /> {requestExport.isPending ? "Rendering…" : "PNG overlay"}</span>
+            <span className="flex items-center gap-1.5"><Download size={12} /> {requestExport.isPending && requestExport.variables?.type === "SLATE_PNG"
+              ? exportPendingLabel("Rendering…", requestExport.progress)
+              : "PNG overlay"}</span>
           </Button>
         </div>
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
         {/* Config table */}

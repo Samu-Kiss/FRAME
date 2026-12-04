@@ -11,6 +11,7 @@ import { parseApiError } from "@/lib/errors"
 import { Button, Card, ErrorNote, Modal, MonoChip, SectionLabel, Spinner } from "@/components/ui"
 import { ScreenplayBlock, SCREENPLAY_TYPES, SCREENPLAY_LABEL, type ScreenplayType } from "@/lib/screenplay"
 import { SMPTE, enumLabel } from "@/lib/theme"
+import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 
 const ScriptDoc = Document.extend({ content: "screenplayBlock+" })
 
@@ -40,10 +41,7 @@ function ScriptEditor({
     onSuccess: () => setSaved("saved"),
     onError: (e) => { setError(parseApiError(e)); setSaved("dirty") },
   })
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => window.open(r.url, "_blank"),
-    onError: (e) => setError(parseApiError(e)),
-  })
+  const requestExport = useExport({ projectId, onError: setError })
 
   const editor = useEditor({
     extensions: [ScriptDoc, Text, History, ScreenplayBlock],
@@ -88,7 +86,7 @@ function ScriptEditor({
             onClick={() => requestExport.mutate({ projectId, type: "SCRIPT", format: "pdf" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} /> {requestExport.isPending ? "Generating…" : "Script PDF"}
+              <Download size={12} /> {requestExport.isPending ? exportPendingLabel("Generating…", requestExport.progress) : "Script PDF"}
             </span>
           </Button>
         </div>
@@ -121,6 +119,7 @@ function ScriptEditor({
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       <div className="screenplay rounded-md border border-border bg-bg-deep px-10 py-8">
         <EditorContent editor={editor} />

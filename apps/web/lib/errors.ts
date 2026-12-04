@@ -9,6 +9,11 @@ const UI_MESSAGES: Record<string, string> = {
   NOT_A_MEMBER: "You are not a member of this project.",
   PRODUCTION_DAY_EXISTS: "A production day already exists for that date.",
   CANNOT_REMOVE_OWNER: "The project owner cannot be removed.",
+  EXPORT_QUEUE_UNAVAILABLE: "The export service is unavailable right now. Please try again shortly.",
+  EXPORT_FAILED: "The export failed. Please try again.",
+  "ENTITY_NOT_FOUND:exportJob": "That export could not be found.",
+  "ENTITY_REQUIRED:productionDay": "Select a production day first.",
+  "ENTITY_REQUIRED:shot": "Select a shot first.",
 }
 
 export function parseApiError(error: unknown): string {
