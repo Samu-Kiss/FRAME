@@ -9,6 +9,7 @@ import {
   Button, Card, ErrorNote, Field, Input, Modal, MonoChip, SectionLabel, Select, Spinner, StatusBadge, Avatar,
 } from "@/components/ui"
 import { CommentThread } from "@/components/comments"
+import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 import { BLOCK_STYLE, DAY_STATUS, SMPTE, enumLabel, toMins } from "@/lib/theme"
 import { fromRichText } from "@/lib/richtext"
 
@@ -33,10 +34,7 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
   const onError = (e: unknown) => setError(parseApiError(e))
   const updateDay = trpc.productionDay.update.useMutation({ onSuccess: invalidate, onError })
   const deleteBlock = trpc.productionDay.deleteBlock.useMutation({ onSuccess: invalidate, onError })
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => window.open(r.url, "_blank"),
-    onError,
-  })
+  const requestExport = useExport({ projectId, onError: setError })
 
   // Group parallel blocks — they render as side-by-side columns (§4.13)
   const grouped = useMemo(() => {
@@ -88,13 +86,14 @@ export default function ProductionDayPage({ params }: { params: Promise<{ id: st
             onClick={() => requestExport.mutate({ projectId, type: "CALL_SHEET", entityId: dayId, format: "pdf" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} /> {requestExport.isPending ? "Generating…" : "Call Sheet PDF"}
+              <Download size={12} /> {requestExport.isPending ? exportPendingLabel("Generating…", requestExport.progress) : "Call Sheet PDF"}
             </span>
           </Button>
         </div>
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         {/* Timeline */}

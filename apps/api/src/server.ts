@@ -12,6 +12,8 @@ import { clientIp, rateLimit, rateLimitKey, trpcPaths, trpcRateLimitBody } from 
 import { generalLimiter, expensiveLimiter } from "./lib/limiters.js"
 import { RateLimitedError } from "./trpc.js"
 import { env } from "./env.js"
+import { getExportMode, closeExportQueue } from "./queue/exportQueue.js"
+import { startExportWorker } from "./queue/exportWorker.js"
 
 // Raster image types only — kept in sync with the public bucket's
 // allowedMimeTypes (lib/storage.ts). SVG is intentionally absent.
@@ -147,3 +149,23 @@ app.use(
 serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`FRAME API listening on http://localhost:${info.port}`)
 })
+
+// Export queue (§2.14): with REDIS_URL set, run the BullMQ worker in this
+// process unless it's deployed separately (EXPORT_WORKER_INLINE=false).
+// Nothing connects to Redis in sync mode.
+if (getExportMode() === "queued") {
+  if (env.EXPORT_WORKER_INLINE) {
+    const worker = startExportWorker()
+    console.log("Export queue: enabled (inline worker)")
+    const shutdown = async () => {
+      await Promise.allSettled([worker.close(), closeExportQueue()])
+      process.exit(0)
+    }
+    process.once("SIGINT", () => void shutdown())
+    process.once("SIGTERM", () => void shutdown())
+  } else {
+    console.log("Export queue: enabled (external worker)")
+  }
+} else {
+  console.log("Export queue: disabled (REDIS_URL unset) — exports render synchronously")
+}

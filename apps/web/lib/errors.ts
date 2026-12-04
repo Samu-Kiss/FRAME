@@ -11,6 +11,11 @@ const UI_MESSAGES: Record<string, string> = {
   PRODUCTION_DAY_EXISTS: "A production day already exists for that date.",
   CANNOT_REMOVE_OWNER: "The project owner cannot be removed.",
   RATE_LIMITED: "You're going a bit fast. Please wait a moment and try again.",
+  EXPORT_QUEUE_UNAVAILABLE: "The export service is unavailable right now. Please try again shortly.",
+  EXPORT_FAILED: "The export failed. Please try again.",
+  "ENTITY_NOT_FOUND:exportJob": "That export could not be found.",
+  "ENTITY_REQUIRED:productionDay": "Select a production day first.",
+  "ENTITY_REQUIRED:shot": "Select a shot first.",
 }
 
 // API rate limiter → HTTP 429 (tRPC code TOO_MANY_REQUESTS). Plan limits also

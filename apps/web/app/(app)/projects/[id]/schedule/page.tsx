@@ -9,6 +9,7 @@ import {
   Button, Card, EmptyState, ErrorNote, Field, Input, Modal, MonoChip, Spinner, StatusBadge,
 } from "@/components/ui"
 import { DAY_STATUS, SMPTE } from "@/lib/theme"
+import { ExportReadyNote, exportPendingLabel, useExport } from "@/components/export"
 
 export default function SchedulePage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params)
@@ -26,10 +27,7 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
     },
     onError: (e) => setError(parseApiError(e)),
   })
-  const requestExport = trpc.exports.request.useMutation({
-    onSuccess: (r) => window.open(r.url, "_blank"),
-    onError: (e) => setError(parseApiError(e)),
-  })
+  const requestExport = useExport({ projectId, onError: setError })
 
   if (days.isLoading) return <Spinner />
 
@@ -44,7 +42,7 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
             onClick={() => requestExport.mutate({ projectId, type: "PRODUCTION_SCHEDULE", format: "pdf" })}
           >
             <span className="flex items-center gap-1.5">
-              <Download size={12} /> {requestExport.isPending ? "Generating…" : "Schedule PDF"}
+              <Download size={12} /> {requestExport.isPending ? exportPendingLabel("Generating…", requestExport.progress) : "Schedule PDF"}
             </span>
           </Button>
           <Button onClick={() => setOpen(true)}>
@@ -54,6 +52,7 @@ export default function SchedulePage({ params }: { params: Promise<{ id: string 
       </div>
 
       <ErrorNote message={error} />
+      <ExportReadyNote url={requestExport.readyUrl} onDismiss={requestExport.dismissReady} />
 
       {!days.data?.length ? (
         <EmptyState title="No production days" hint="Plan each shoot day: call times, schedule, call sheet." />
