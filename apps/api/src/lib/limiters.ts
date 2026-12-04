@@ -22,6 +22,16 @@ export const generalLimiter = new RateLimiter({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
 })
 
+/**
+ * Per-IP request budget checked BEFORE token verification (which can call
+ * Supabase GoTrue), so floods of bogus tokens are throttled cheaply. Sized
+ * well above the per-user budget to tolerate offices behind one NAT.
+ */
+export const ipLimiter = new RateLimiter({
+  limit: env.RATE_LIMIT_IP_MAX,
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+})
+
 export const expensiveLimiter = new RateLimiter({
   limit: env.RATE_LIMIT_EXPENSIVE_MAX,
   windowMs: env.RATE_LIMIT_WINDOW_MS,

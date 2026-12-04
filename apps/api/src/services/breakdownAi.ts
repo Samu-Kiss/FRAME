@@ -133,8 +133,10 @@ export function scriptToText(doc: unknown): string {
 // ── Chunking by scene headings ────────────────────────────────
 type DocNode = { type?: string; attrs?: { blockType?: string }; content?: { text?: string }[] }
 
-const MAX_CHUNK_CHARS = 40_000 // ≈10k tokens of screenplay per request
-const MAX_CHUNKS = 12 // cost guard — longer scripts stay on the rule-based parser
+export const MAX_CHUNK_CHARS = 40_000 // ≈10k tokens of screenplay per request
+export const MAX_CHUNKS = 12 // cost guard — longer scripts stay on the rule-based parser
+/** Total screenplay characters we're willing to send per breakdown (cost cap). */
+export const MAX_SCRIPT_CHARS = 200_000
 
 function isHeadingNode(node: DocNode): boolean {
   const text = (node.content ?? []).map((c) => c.text ?? "").join("").trim()
@@ -148,7 +150,27 @@ function nodeLength(node: DocNode): number {
   return (node.content ?? []).reduce((n, c) => n + (c.text?.length ?? 0), 0) + 1
 }
 
-/** Split a TipTap doc into sub-docs at scene headings, each ≤ maxChars when possible. */
+/**
+ * Split one node whose text alone exceeds `maxChars` into several nodes of
+ * the same block type (marks are dropped — the model only needs the text).
+ */
+function splitNode(node: DocNode, maxChars: number): DocNode[] {
+  if (nodeLength(node) <= maxChars) return [node]
+  const text = (node.content ?? []).map((c) => c.text ?? "").join("")
+  const size = Math.max(1, maxChars - 1) // nodeLength adds 1 per node
+  const parts: DocNode[] = []
+  for (let i = 0; i < text.length; i += size) {
+    parts.push({ ...node, content: [{ type: "text", text: text.slice(i, i + size) } as { text?: string }] })
+  }
+  return parts
+}
+
+/**
+ * Split a TipTap doc into sub-docs at scene headings. Every chunk is
+ * ≤ maxChars: scenes are kept whole when they fit, an oversized scene is
+ * hard-split at block boundaries, and an oversized single block is split
+ * by characters, so no request ever exceeds the chunk limit.
+ */
 export function chunkDoc(doc: unknown, maxChars = MAX_CHUNK_CHARS): unknown[] {
   const nodes = ((doc as { content?: DocNode[] } | null)?.content ?? []) as DocNode[]
   // group nodes into scenes (anything before the first heading joins the first group)
@@ -160,17 +182,30 @@ export function chunkDoc(doc: unknown, maxChars = MAX_CHUNK_CHARS): unknown[] {
   const chunks: DocNode[][] = []
   let current: DocNode[] = []
   let size = 0
+  const flush = () => {
+    if (current.length) chunks.push(current)
+    current = []
+    size = 0
+  }
   for (const scene of scenes) {
     const len = scene.reduce((n, node) => n + nodeLength(node), 0)
-    if (current.length && size + len > maxChars) {
-      chunks.push(current)
-      current = []
-      size = 0
+    if (len <= maxChars) {
+      if (size + len > maxChars) flush()
+      current.push(...scene)
+      size += len
+      continue
     }
-    current.push(...scene)
-    size += len
+    // Oversized scene: start a fresh chunk and pack its blocks individually.
+    flush()
+    for (const node of scene.flatMap((n) => splitNode(n, maxChars))) {
+      const nlen = nodeLength(node)
+      if (size + nlen > maxChars) flush()
+      current.push(node)
+      size += nlen
+    }
+    flush()
   }
-  if (current.length) chunks.push(current)
+  flush()
   return chunks.map((content) => ({ type: "doc", content }))
 }
 
@@ -282,7 +317,10 @@ export interface AiBreakdownOutcome {
 export async function aiBreakdownScript(doc: unknown): Promise<AiBreakdownOutcome> {
   const rules = breakdownScript(doc)
   if (!isAiBreakdownConfigured()) return { result: rules, source: "rules", fallbackReason: "not_configured" }
-  if (!scriptToText(doc)) return { result: rules, source: "rules", fallbackReason: "empty_script" }
+  const text = scriptToText(doc)
+  if (!text) return { result: rules, source: "rules", fallbackReason: "empty_script" }
+  // Cost cap: never send more than MAX_SCRIPT_CHARS of screenplay in total.
+  if (text.length > MAX_SCRIPT_CHARS) return { result: rules, source: "rules", fallbackReason: "too_long" }
 
   const chunks = chunkDoc(doc)
   if (chunks.length > MAX_CHUNKS) return { result: rules, source: "rules", fallbackReason: "too_long" }

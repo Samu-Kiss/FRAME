@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { locationTypeSchema, permitStatusSchema, richTextSchema } from "./enums.js"
+import { locationTypeSchema, permitStatusSchema, richTextSchema, tagListSchema } from "./enums.js"
 import { dateRangeSchema } from "./project.js"
 
 const locationFields = z.object({
@@ -14,7 +14,7 @@ const locationFields = z.object({
   scoutingNotes: richTextSchema.nullable().optional(),
   accessNotes: richTextSchema.nullable().optional(),
   powerAvailable: z.boolean().optional(),
-  amenities: z.array(z.string()).optional(),
+  amenities: tagListSchema.optional(),
   availableDates: z.array(dateRangeSchema).nullable().optional(),
 })
 

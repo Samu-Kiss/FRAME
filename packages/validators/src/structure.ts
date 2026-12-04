@@ -1,7 +1,7 @@
 import { z } from "zod"
 import {
   daylightTypeSchema, shotStatusSchema, frameSizeSchema, cameraMovementSchema,
-  cameraAngleSchema, richTextSchema,
+  cameraAngleSchema, richTextSchema, tagListSchema,
 } from "./enums.js"
 
 export const actCreateSchema = z.object({
@@ -58,7 +58,7 @@ const shotFields = z.object({
   cameraMovements: z.array(cameraMovementSchema).optional(),
   cameraAngle: cameraAngleSchema.nullable().optional(),
   voiceover: richTextSchema.nullable().optional(),
-  soundEffects: z.array(z.string()).optional(),
+  soundEffects: tagListSchema.optional(),
   musicRef: z.string().max(300).nullable().optional(),
   estimatedDuration: z.number().int().min(0).nullable().optional(),
   filmed: z.boolean().optional(),

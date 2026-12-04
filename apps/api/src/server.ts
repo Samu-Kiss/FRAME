@@ -2,27 +2,30 @@ import { serve } from "@hono/node-server"
 import { getConnInfo } from "@hono/node-server/conninfo"
 import { Hono, type Context as HonoContext } from "hono"
 import { cors } from "hono/cors"
+import { bodyLimit } from "hono/body-limit"
 import { trpcServer } from "@hono/trpc-server"
 import { prisma } from "@frame/db"
 import { appRouter } from "./routers/index.js"
 import { createContext, bearerToken } from "./context.js"
 import { verifyToken, type AuthUser } from "./lib/supabase.js"
 import { uploadPublicImage } from "./lib/storage.js"
-import { clientIp, rateLimit, rateLimitKey, trpcPaths, trpcRateLimitBody } from "./lib/rateLimit.js"
-import { generalLimiter, expensiveLimiter } from "./lib/limiters.js"
+import {
+  MAX_UPLOAD_BYTES, SNIFF_BYTES, checkStorageQuota, findMembership, parseUploadScope, sniffImageType,
+} from "./lib/upload.js"
+import {
+  PAYLOAD_TOO_LARGE, clientIp, rateLimit, rateLimitKey, trpcPaths, trpcPayloadTooLargeBody, trpcRateLimitBody,
+} from "./lib/rateLimit.js"
+import { generalLimiter, expensiveLimiter, ipLimiter } from "./lib/limiters.js"
+import { installLifecycle, type ShutdownStep } from "./lib/lifecycle.js"
 import { RateLimitedError } from "./trpc.js"
 import { env } from "./env.js"
 import { getExportMode, closeExportQueue } from "./queue/exportQueue.js"
 import { startExportWorker } from "./queue/exportWorker.js"
 
-// Raster image types only — kept in sync with the public bucket's
-// allowedMimeTypes (lib/storage.ts). SVG is intentionally absent.
-const UPLOAD_MIME_ALLOWLIST = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-])
+/** tRPC request bodies: large enough for a feature-length script doc (validators cap it at 4M chars). */
+const TRPC_BODY_LIMIT = 5 * 1024 * 1024
+/** Multipart overhead allowance on top of the per-file cap. */
+const UPLOAD_BODY_LIMIT = MAX_UPLOAD_BYTES + 64 * 1024
 
 type Env = { Variables: { authUser: AuthUser | null; ip: string } }
 
@@ -31,7 +34,8 @@ const app = new Hono<Env>()
 app.use(
   "*",
   cors({
-    origin: [env.WEB_ORIGIN, "http://localhost:3000", "http://127.0.0.1:3000"],
+    // WEB_ORIGIN (+ localhost dev servers outside production) — see env.ts.
+    origin: env.CORS_ORIGINS,
     allowHeaders: ["Content-Type", "Authorization"],
     allowMethods: ["GET", "POST", "OPTIONS"],
     exposeHeaders: ["Retry-After", "RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"],
@@ -40,10 +44,30 @@ app.use(
 
 app.get("/health", (c) => c.json({ ok: true, service: "frame-api" }))
 
+// ── Body size limits (before any auth work) ───────────────────
+// Rejects on Content-Length up front and aborts streamed bodies past the cap.
+app.use(
+  "/trpc/*",
+  bodyLimit({
+    maxSize: TRPC_BODY_LIMIT,
+    onError: (c) => c.json(trpcPayloadTooLargeBody(trpcPaths(c.req.path), c.req.query("batch") !== undefined), 413),
+  })
+)
+app.use(
+  "/upload",
+  bodyLimit({
+    maxSize: UPLOAD_BODY_LIMIT,
+    onError: (c) => c.json({ error: PAYLOAD_TOO_LARGE, maxBytes: MAX_UPLOAD_BYTES }, 413),
+  })
+)
+
 // ── Request identity + rate limiting ───────────────────────────
-// The Supabase JWT is verified once here and reused by the upload handler
-// and the tRPC context, so the limiter can key on the user id without a
-// second auth round-trip. Anonymous / invalid tokens fall back to the IP.
+// 1. Resolve the client IP (TRUST_PROXY / TRUST_PROXY_HOPS — never the
+//    client-controlled left-most X-Forwarded-For hop).
+// 2. Cheap per-IP budget BEFORE token verification, so floods of bogus
+//    tokens can't hammer Supabase GoTrue.
+// 3. Verify the Supabase JWT once (cached — lib/authCache.ts) and reuse it in
+//    the upload handler and tRPC context; limiters key on the user id.
 for (const path of ["/trpc/*", "/upload"]) {
   app.use(path, async (c, next) => {
     if (c.req.method === "OPTIONS") return next()
@@ -53,7 +77,23 @@ for (const path of ["/trpc/*", "/upload"]) {
     } catch {
       socketIp = undefined
     }
-    c.set("ip", clientIp(c.req.raw.headers, socketIp))
+    c.set("ip", clientIp(c.req.raw.headers, socketIp, { hops: env.TRUST_PROXY_HOPS, mode: env.TRUST_PROXY }))
+    await next()
+  })
+  app.use(
+    path,
+    rateLimit({
+      limiter: ipLimiter,
+      enabled: env.RATE_LIMIT_ENABLED,
+      key: (c) => `ip:${c.get("ip") as string}`,
+      body: (c) =>
+        c.req.path.startsWith("/trpc/")
+          ? trpcRateLimitBody(trpcPaths(c.req.path), c.req.query("batch") !== undefined)
+          : { error: "RATE_LIMITED" },
+    })
+  )
+  app.use(path, async (c, next) => {
+    if (c.req.method === "OPTIONS") return next()
     c.set("authUser", await verifyToken(bearerToken(c.req.raw)))
     await next()
   })
@@ -92,34 +132,42 @@ app.post("/upload", async (c) => {
 
   const form = await c.req.formData()
   const projectId = form.get("projectId")
-  const scope = form.get("scope") ?? "moodboard"
+  const scope = parseUploadScope(form.get("scope"))
   const file = form.get("file")
-  if (typeof projectId !== "string" || !(file instanceof File)) {
+  if (typeof projectId !== "string" || !projectId || !(file instanceof File)) {
     return c.json({ error: "BAD_REQUEST" }, 400)
   }
-  // Raster-only allowlist. SVG is deliberately excluded: it can carry
-  // <script>, and the public bucket serves files inline, so an SVG opened
-  // directly would execute JS in the storage origin (stored XSS).
-  if (!UPLOAD_MIME_ALLOWLIST.has(file.type)) return c.json({ error: "IMAGES_ONLY" }, 400)
+  if (!scope) return c.json({ error: "INVALID_SCOPE" }, 400)
+  if (file.size > MAX_UPLOAD_BYTES) return c.json({ error: PAYLOAD_TOO_LARGE, maxBytes: MAX_UPLOAD_BYTES }, 413)
+  if (file.size === 0) return c.json({ error: "BAD_REQUEST" }, 400)
 
-  const membership = await prisma.projectMember.findUnique({
-    where: { projectId_userId: { projectId, userId: user.id } },
-  })
+  // Raster-only allowlist, decided from the file's magic bytes — the
+  // client-declared MIME is ignored. SVG is deliberately excluded: it can
+  // carry <script>, and the public bucket serves files inline (stored XSS).
+  const mimeType = sniffImageType(new Uint8Array(await file.slice(0, SNIFF_BYTES).arrayBuffer()))
+  if (!mimeType) return c.json({ error: "IMAGES_ONLY" }, 400)
+
+  const membership = await findMembership(prisma, projectId, user.id)
   if (!membership) return c.json({ error: "FORBIDDEN" }, 403)
+
+  // Plan storage quota (§2.13) — the project owner's plan, summed across
+  // every project they own.
+  const quota = await checkStorageQuota(prisma, projectId, file.size)
+  if (!quota.allowed) return c.json({ error: "PLAN_LIMIT_EXCEEDED:storage" }, 403)
 
   const body = Buffer.from(await file.arrayBuffer())
   const { storagePath, publicUrl } = await uploadPublicImage({
     projectId,
-    scope: String(scope),
+    scope,
     filename: file.name,
     body,
-    contentType: file.type,
+    contentType: mimeType,
   })
   const asset = await prisma.asset.create({
     data: {
       projectId,
-      filename: file.name,
-      mimeType: file.type,
+      filename: file.name.slice(0, 255),
+      mimeType,
       size: body.length,
       storagePath,
       publicUrl,
@@ -146,26 +194,45 @@ app.use(
   })
 )
 
-serve({ fetch: app.fetch, port: env.PORT }, (info) => {
+const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {
   console.log(`FRAME API listening on http://localhost:${info.port}`)
 })
 
 // Export queue (§2.14): with REDIS_URL set, run the BullMQ worker in this
 // process unless it's deployed separately (EXPORT_WORKER_INLINE=false).
 // Nothing connects to Redis in sync mode.
+let inlineWorker: ReturnType<typeof startExportWorker> | null = null
 if (getExportMode() === "queued") {
   if (env.EXPORT_WORKER_INLINE) {
-    const worker = startExportWorker()
+    inlineWorker = startExportWorker()
     console.log("Export queue: enabled (inline worker)")
-    const shutdown = async () => {
-      await Promise.allSettled([worker.close(), closeExportQueue()])
-      process.exit(0)
-    }
-    process.once("SIGINT", () => void shutdown())
-    process.once("SIGTERM", () => void shutdown())
   } else {
     console.log("Export queue: enabled (external worker)")
   }
 } else {
   console.log("Export queue: disabled (REDIS_URL unset) — exports render synchronously")
 }
+
+installLifecycle({
+  name: "api",
+  steps: () => {
+    const steps: ShutdownStep[] = [
+      {
+        name: "HTTP server",
+        close: () =>
+          new Promise<void>((resolve, reject) => {
+            server.close((err) => (err ? reject(err) : resolve()))
+            // Idle keep-alive sockets would otherwise hold close() open.
+            if ("closeIdleConnections" in server) server.closeIdleConnections()
+          }),
+      },
+    ]
+    if (inlineWorker) {
+      const w = inlineWorker
+      steps.push({ name: "BullMQ worker", close: () => w.close() })
+    }
+    steps.push({ name: "export queue", close: () => closeExportQueue() })
+    steps.push({ name: "prisma", close: () => prisma.$disconnect() })
+    return steps
+  },
+})
