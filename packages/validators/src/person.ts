@@ -1,6 +1,7 @@
 import { z } from "zod"
 import {
   departmentSchema, personTypeSchema, crewTypeSchema, richTextSchema, timeSchema,
+  httpUrlSchema, tagListSchema, jsonWithin,
 } from "./enums.js"
 
 const personBase = z.object({
@@ -17,8 +18,12 @@ export const talentDetailsSchema = z.object({
   characterName: z.string().max(200).nullable().optional(),
   agencyName: z.string().max(200).nullable().optional(),
   agencyContact: z.string().max(200).nullable().optional(),
-  measurements: z.record(z.string(), z.unknown()).nullable().optional(),
-  portfolio: z.array(z.string().url()).optional(),
+  measurements: z
+    .record(z.string(), z.unknown())
+    .refine((v) => jsonWithin(v, 10_000), { message: "MEASUREMENTS_TOO_LARGE" })
+    .nullable()
+    .optional(),
+  portfolio: z.array(httpUrlSchema).max(50).optional(),
 })
 
 export const crewDetailsSchema = z.object({
@@ -27,8 +32,8 @@ export const crewDetailsSchema = z.object({
 })
 
 export const postCrewDetailsSchema = z.object({
-  deliverables: z.array(z.string()).optional(),
-  software: z.array(z.string()).optional(),
+  deliverables: tagListSchema.optional(),
+  software: tagListSchema.optional(),
 })
 
 export const clientDetailsSchema = z.object({

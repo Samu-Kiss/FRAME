@@ -56,4 +56,46 @@ export const exportTypeSchema = z.enum([
 ])
 
 export const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Expected HH:MM")
-export const richTextSchema = z.record(z.string(), z.unknown()) // TipTap JSON doc
+
+// ── Payload size caps ─────────────────────────────────────────
+// Serialized-JSON length caps keep one field from ballooning a DB row or a
+// request. Generous vs. real data (a feature-length screenplay is ~1 MB of
+// TipTap JSON); the API's tRPC body limit (5 MB) is the outer bound.
+export const MAX_RICH_TEXT_CHARS = 200_000
+export const MAX_SCRIPT_CHARS = 4_000_000
+export const MAX_URL_LENGTH = 2_000
+
+/** True when `value` serializes to at most `max` JSON characters. */
+export function jsonWithin(value: unknown, max: number): boolean {
+  try {
+    const json = JSON.stringify(value)
+    return json === undefined || json.length <= max
+  } catch {
+    return false // cyclic / non-serializable
+  }
+}
+
+/** TipTap JSON doc, capped at MAX_RICH_TEXT_CHARS serialized characters. */
+export const richTextSchema = z
+  .record(z.string(), z.unknown())
+  .refine((v) => jsonWithin(v, MAX_RICH_TEXT_CHARS), { message: "RICH_TEXT_TOO_LARGE" })
+
+/** True for absolute http(s) URLs only (rejects javascript:, data:, file:, …). */
+export function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value)
+    return protocol === "http:" || protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+/** Absolute http(s) URL — these render as links in the web app, so no other schemes. */
+export const httpUrlSchema = z
+  .string()
+  .trim()
+  .max(MAX_URL_LENGTH)
+  .refine(isHttpUrl, { message: "URL must start with http:// or https://" })
+
+/** Short free-text tag lists (amenities, software, sound effects…). */
+export const tagListSchema = z.array(z.string().max(200)).max(100)

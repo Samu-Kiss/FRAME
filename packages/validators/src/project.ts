@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { projectTypeSchema, projectStatusSchema, richTextSchema } from "./enums.js"
+import { projectTypeSchema, projectStatusSchema, richTextSchema, jsonWithin, MAX_SCRIPT_CHARS } from "./enums.js"
 
 export const permissionSetSchema = z.object({
   canEditScript: z.boolean(),
@@ -75,7 +75,10 @@ export const projectUpdateSchema = z.object({
 
 export const scriptUpdateSchema = z.object({
   projectId: z.string(),
-  content: z.record(z.string(), z.unknown()), // TipTap doc of screenplay blocks
+  // TipTap doc of screenplay blocks — capped below the API's tRPC body limit
+  content: z
+    .record(z.string(), z.unknown())
+    .refine((v) => jsonWithin(v, MAX_SCRIPT_CHARS), { message: "SCRIPT_TOO_LARGE" }),
 })
 
 export const memberAddSchema = z.object({
