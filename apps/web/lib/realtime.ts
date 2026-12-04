@@ -14,10 +14,13 @@ import { trpc } from "@/lib/trpc"
 // delivers INSERT/UPDATE rows the subscriber can SELECT.
 //
 // Caveat: Realtime cannot filter (or RLS-check) DELETE events — they carry
-// only the primary key and reach every subscriber of the table. Deletes of
-// changelog-tracked models are therefore picked up via the ChangeEntry
-// INSERT (filtered by project, carries entityType); the few untracked
-// tables also get an unfiltered DELETE listener that just invalidates.
+// only the primary key and reach every subscriber of the table. So there
+// are NO DELETE listeners here: every model the UI live-syncs is tracked
+// by the changelog (packages/db/src/index.ts), and its ChangeEntry INSERT —
+// filtered by projectId, carrying entityType — is the signal for deletes,
+// for ScheduleBlock (no projectId column), and for child/junction rows
+// (CrewCall, ShotProp, MoodboardItem...), which log as an UPDATE of their
+// parent entity.
 
 type Utils = ReturnType<typeof trpc.useUtils>
 type Invalidator = (utils: Utils) => Promise<unknown>
@@ -26,18 +29,28 @@ type Invalidator = (utils: Utils) => Promise<unknown>
 const INVALIDATORS: Record<string, Invalidator> = {
   Project: (u) => u.project.invalidate(),
   ProjectMember: (u) => u.project.invalidate(),
-  Act: (u) => Promise.all([u.structure.invalidate(), u.project.dashboard.invalidate()]),
+  Act: (u) => Promise.all([u.structure.invalidate(), u.project.dashboard.invalidate(), u.productionDay.invalidate()]),
   Scene: (u) =>
-    Promise.all([u.structure.invalidate(), u.project.dashboard.invalidate(), u.slate.invalidate(), u.stylings.invalidate()]),
+    Promise.all([
+      u.structure.invalidate(), u.project.dashboard.invalidate(), u.slate.invalidate(), u.stylings.invalidate(),
+      u.productionDay.invalidate(), u.moodboard.invalidate(),
+    ]),
   Shot: (u) =>
     Promise.all([u.structure.invalidate(), u.project.dashboard.invalidate(), u.slate.invalidate(), u.productionDay.invalidate()]),
   Task: (u) => Promise.all([u.tasks.invalidate(), u.persons.invalidate(), u.project.dashboard.invalidate()]),
   Person: (u) =>
-    Promise.all([u.persons.invalidate(), u.tasks.invalidate(), u.stylings.invalidate(), u.project.dashboard.invalidate()]),
-  Location: (u) => Promise.all([u.locations.invalidate(), u.structure.invalidate(), u.weather.invalidate()]),
+    Promise.all([
+      u.persons.invalidate(), u.tasks.invalidate(), u.stylings.invalidate(), u.project.dashboard.invalidate(),
+      u.productionDay.invalidate(),
+    ]),
+  // Weather is NOT refetched on every Location edit — only when the
+  // ChangeEntry says coordinates/address changed (see WEATHER_FIELDS).
+  Location: (u) => Promise.all([u.locations.invalidate(), u.structure.invalidate(), u.productionDay.invalidate()]),
+  Weather: (u) => u.weather.invalidate(),
   Prop: (u) => Promise.all([u.props.invalidate(), u.structure.invalidate()]),
   Equipment: (u) => Promise.all([u.equipment.invalidate(), u.structure.invalidate()]),
-  Styling: (u) => u.stylings.invalidate(),
+  Styling: (u) => Promise.all([u.stylings.invalidate(), u.structure.invalidate()]),
+  MoodboardBoard: (u) => u.moodboard.invalidate(),
   ProductionDay: (u) => Promise.all([u.productionDay.invalidate(), u.project.dashboard.invalidate()]),
   ScheduleBlock: (u) => u.productionDay.invalidate(),
   Comment: (u) => u.comments.invalidate(),
@@ -51,8 +64,21 @@ const PROJECT_TABLES = [
   "Styling", "ProductionDay", "Comment", "BudgetItem",
 ] as const
 
-/** Untracked by the changelog → need their own (unfiltered) DELETE listener. */
-const UNTRACKED_DELETE_TABLES = ["Comment", "BudgetItem", "ScheduleBlock"] as const
+/** Location columns the weather forecast depends on. */
+const WEATHER_FIELDS = new Set(["/coordinates", "/address"])
+
+interface ChangeEntryRow {
+  entityType?: string
+  action?: string
+  diff?: { path?: string }[] | null
+}
+
+/** Weather only needs a refetch when a location appears/disappears or moves. */
+export function affectsWeather(row: ChangeEntryRow): boolean {
+  if (row.entityType !== "Location") return false
+  if (row.action !== "UPDATED") return true
+  return Array.isArray(row.diff) && row.diff.some((op) => !!op.path && WEATHER_FIELDS.has(op.path))
+}
 
 const DEBOUNCE_MS = 250
 
@@ -109,28 +135,16 @@ export function useProjectLiveSync(projectId: string) {
       channel.on("postgres_changes", { event: "UPDATE", schema: "public", table, filter }, () => queue.push(table))
     }
 
-    // No projectId column — RLS (via ProductionDay) limits INSERT/UPDATE
-    // delivery to the subscriber's own projects.
-    channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "ScheduleBlock" }, () =>
-      queue.push("ScheduleBlock")
-    )
-    channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "ScheduleBlock" }, () =>
-      queue.push("ScheduleBlock")
-    )
-
-    for (const table of UNTRACKED_DELETE_TABLES) {
-      channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, () => queue.push(table))
-    }
-
-    // Changelog feed: one row per tracked mutation (incl. deletes) with
-    // the affected model in entityType.
+    // Changelog feed: one row per tracked mutation (incl. deletes, schedule
+    // blocks and child/junction edits) with the affected model in entityType.
     channel.on(
       "postgres_changes",
       { event: "INSERT", schema: "public", table: "ChangeEntry", filter },
-      (payload: RealtimePostgresChangesPayload<{ entityType?: string }>) => {
+      (payload: RealtimePostgresChangesPayload<ChangeEntryRow>) => {
         queue.push("ChangeEntry")
-        const entityType = "entityType" in payload.new ? payload.new.entityType : undefined
-        if (entityType) queue.push(entityType)
+        const row: ChangeEntryRow = "entityType" in payload.new ? payload.new : {}
+        if (row.entityType) queue.push(row.entityType)
+        if (affectsWeather(row)) queue.push("Weather")
       }
     )
 
