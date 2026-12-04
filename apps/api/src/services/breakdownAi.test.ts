@@ -16,7 +16,10 @@ vi.mock("@anthropic-ai/sdk", () => {
   return { default: Anthropic, Anthropic }
 })
 
-import { aiBreakdownScript, chunkDoc, BREAKDOWN_TOOL, isAiBreakdownConfigured } from "./breakdownAi.js"
+import {
+  aiBreakdownScript, chunkDoc, BREAKDOWN_TOOL, isAiBreakdownConfigured,
+  MAX_CHUNK_CHARS, MAX_CHUNKS, MAX_SCRIPT_CHARS,
+} from "./breakdownAi.js"
 import { breakdownScript } from "./breakdown.js"
 
 const block = (blockType: string, text: string) => ({
@@ -213,5 +216,65 @@ describe("chunkDoc", () => {
 
   it("keeps a short script in a single chunk", () => {
     expect(chunkDoc(doc)).toHaveLength(1)
+  })
+
+  const chunkChars = (c: { content: { content: { text: string }[] }[] }) =>
+    c.content.reduce((n, node) => n + node.content.reduce((m, t) => m + t.text.length, 0) + 1, 0)
+
+  it("hard-splits a single oversized scene so no chunk exceeds the limit", () => {
+    const huge = {
+      type: "doc",
+      content: [
+        block("sceneHeading", "INT. WAREHOUSE - NIGHT"),
+        ...Array.from({ length: 10 }, () => block("action", "y".repeat(40))),
+      ],
+    }
+    const chunks = chunkDoc(huge, 100) as Parameters<typeof chunkChars>[0][]
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const c of chunks) expect(chunkChars(c)).toBeLessThanOrEqual(100)
+    const text = chunks.flatMap((c) => c.content.flatMap((n) => n.content.map((t) => t.text))).join("")
+    expect(text).toBe("INT. WAREHOUSE - NIGHT" + "y".repeat(400))
+  })
+
+  it("splits a single oversized block by characters", () => {
+    const one = { type: "doc", content: [block("sceneHeading", "INT. A - DAY"), block("action", "z".repeat(1000))] }
+    const chunks = chunkDoc(one, 100) as Parameters<typeof chunkChars>[0][]
+    for (const c of chunks) expect(chunkChars(c)).toBeLessThanOrEqual(100)
+    const zs = chunks.flatMap((c) => c.content.flatMap((n) => n.content.map((t) => t.text))).join("").replace("INT. A - DAY", "")
+    expect(zs).toBe("z".repeat(1000))
+  })
+})
+
+describe("cost caps", () => {
+  it("falls back to rules with too_long when the script exceeds MAX_SCRIPT_CHARS", async () => {
+    const long = {
+      type: "doc",
+      content: [block("sceneHeading", "INT. A - DAY"), block("action", "q".repeat(MAX_SCRIPT_CHARS + 1))],
+    }
+    const out = await aiBreakdownScript(long)
+    expect(out.source).toBe("rules")
+    expect(out.fallbackReason).toBe("too_long")
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it("never sends a chunk larger than MAX_CHUNK_CHARS of screenplay", async () => {
+    // one 100k-char scene: previously sent as a single oversized request
+    const oneScene = {
+      type: "doc",
+      content: [
+        block("sceneHeading", "INT. DINER - NIGHT"),
+        ...Array.from({ length: 50 }, () => block("action", "w".repeat(2_000))),
+      ],
+    }
+    create.mockResolvedValue(toolResponse({ scenes: [validScenes[0]] }))
+    const out = await aiBreakdownScript(oneScene)
+    expect(out.source).toBe("ai")
+    expect(create.mock.calls.length).toBeGreaterThan(1)
+    expect(create.mock.calls.length).toBeLessThanOrEqual(MAX_CHUNKS)
+    for (const [params] of create.mock.calls) {
+      const text = (params as { messages: { content: { text: string }[] }[] }).messages[0]!.content[0]!.text
+      const screenplay = text.slice(text.indexOf("<screenplay>"), text.indexOf("</screenplay>"))
+      expect(screenplay.replace(/\s/g, "").length).toBeLessThanOrEqual(MAX_CHUNK_CHARS)
+    }
   })
 })
