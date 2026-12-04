@@ -1,22 +1,24 @@
 import { TRPCError } from "@trpc/server"
+import { z } from "zod"
 import { exportRequestSchema } from "@frame/validators"
 import { router, projectProcedure, requirePermission } from "../trpc.js"
 import { exportAllowed } from "../config/plans.js"
-import { uploadExport } from "../lib/storage.js"
-import {
-  generateCallSheet, generateShotListPdf, generateShotListCsv, generateScriptPdf,
-  generateProductionSchedule, generateSceneBreakdown, generateTalentSchedule,
-  generatePropsListPdf, generatePropsListCsv, generateEquipmentListPdf, generateEquipmentListCsv,
-  generateStripboard,
-  type ExportFile,
-} from "../services/pdfExport.js"
-import { resolveSlate } from "../services/slate.js"
-import { renderSlatePDF, renderSlatePNG } from "../services/slateRender.js"
+import { assertExportSpec, renderAndUpload } from "../services/exportRunner.js"
+import { enqueueExport, getExportMode, getQueueJobInfo } from "../queue/exportQueue.js"
+import { toExportStatus, type QueueJobInfo } from "../queue/exportStatus.js"
+
+/**
+ * `url` present → finished synchronously (no Redis): open it.
+ * `url` absent  → queued on BullMQ: poll `exports.status` with `jobId`.
+ */
+export type ExportRequestResult =
+  | { mode: "sync"; jobId: string; url: string; filename: string }
+  | { mode: "queued"; jobId: string; url?: undefined; filename?: undefined }
 
 export const exportsRouter = router({
   request: requirePermission("canExport")
     .input(exportRequestSchema)
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input }): Promise<ExportRequestResult> => {
       // Plan gate: export type (§2.13)
       if (!exportAllowed(ctx.plan, input.type)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_LIMIT_EXCEEDED:export_type" })
@@ -31,6 +33,32 @@ export const exportsRouter = router({
         throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "PLAN_LIMIT_EXCEEDED:exports_per_day" })
       }
 
+      // ── Queued mode (REDIS_URL set) — a worker renders (§2.14) ──
+      if (getExportMode() === "queued") {
+        assertExportSpec(input)
+        const job = await ctx.prisma.exportJob.create({
+          data: {
+            projectId: input.projectId,
+            userId: ctx.dbUser.id,
+            type: input.type,
+            entityId: input.entityId,
+            status: "QUEUED",
+          },
+        })
+        try {
+          await enqueueExport({ exportJobId: job.id, format: input.format })
+        } catch (err) {
+          console.error("[exports] enqueue failed:", err)
+          await ctx.prisma.exportJob.update({
+            where: { id: job.id },
+            data: { status: "FAILED", error: "EXPORT_QUEUE_UNAVAILABLE" },
+          })
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "EXPORT_QUEUE_UNAVAILABLE" })
+        }
+        return { mode: "queued", jobId: job.id }
+      }
+
+      // ── Sync mode (default, no Redis) — render inside the request ──
       const job = await ctx.prisma.exportJob.create({
         data: {
           projectId: input.projectId,
@@ -42,83 +70,14 @@ export const exportsRouter = router({
       })
 
       try {
-        let file: ExportFile
-        switch (input.type) {
-          case "CALL_SHEET": {
-            if (!input.entityId) {
-              throw new TRPCError({ code: "BAD_REQUEST", message: "ENTITY_REQUIRED:productionDay" })
-            }
-            file = await generateCallSheet(input.projectId, input.entityId)
-            break
-          }
-          case "SHOT_LIST": {
-            file =
-              input.format === "csv"
-                ? await generateShotListCsv(input.projectId)
-                : await generateShotListPdf(input.projectId)
-            break
-          }
-          case "SCRIPT": {
-            file = await generateScriptPdf(input.projectId)
-            break
-          }
-          case "PRODUCTION_SCHEDULE": {
-            file = await generateProductionSchedule(input.projectId)
-            break
-          }
-          case "SCENE_BREAKDOWN": {
-            file = await generateSceneBreakdown(input.projectId)
-            break
-          }
-          case "TALENT_SCHEDULE": {
-            file = await generateTalentSchedule(input.projectId)
-            break
-          }
-          case "PROPS_LIST": {
-            file = input.format === "csv"
-              ? await generatePropsListCsv(input.projectId)
-              : await generatePropsListPdf(input.projectId)
-            break
-          }
-          case "EQUIPMENT_LIST": {
-            file = input.format === "csv"
-              ? await generateEquipmentListCsv(input.projectId)
-              : await generateEquipmentListPdf(input.projectId)
-            break
-          }
-          case "STRIPBOARD": {
-            file = await generateStripboard(input.projectId)
-            break
-          }
-          case "SLATE_PDF":
-          case "SLATE_PNG": {
-            if (!input.entityId) {
-              throw new TRPCError({ code: "BAD_REQUEST", message: "ENTITY_REQUIRED:shot" })
-            }
-            const { fields, shotNumber } = await resolveSlate(input.projectId, input.entityId)
-            file =
-              input.type === "SLATE_PNG"
-                ? await renderSlatePNG(fields, shotNumber)
-                : await renderSlatePDF(fields, shotNumber)
-            break
-          }
-          default:
-            throw new TRPCError({ code: "BAD_REQUEST", message: "EXPORT_TYPE_NOT_AVAILABLE" })
-        }
-
-        const { signedUrl } = await uploadExport({
-          projectId: input.projectId,
-          filename: file.filename,
-          body: file.body,
-          contentType: file.contentType,
-        })
+        const { url, filename } = await renderAndUpload(input)
 
         await ctx.prisma.exportJob.update({
           where: { id: job.id },
-          data: { status: "DONE", fileUrl: signedUrl, completedAt: new Date() },
+          data: { status: "DONE", fileUrl: url, completedAt: new Date() },
         })
 
-        return { jobId: job.id, url: signedUrl, filename: file.filename }
+        return { mode: "sync", jobId: job.id, url, filename }
       } catch (err) {
         await ctx.prisma.exportJob.update({
           where: { id: job.id },
@@ -126,6 +85,28 @@ export const exportsRouter = router({
         })
         throw err
       }
+    }),
+
+  // Poll target for queued exports. Membership of `projectId` is enforced by
+  // projectProcedure and the job must belong to that project — the job id
+  // alone grants nothing, and nothing is read from the job payload.
+  status: projectProcedure
+    .input(z.object({ jobId: z.string() }))
+    .query(async ({ ctx, input }) => {
+      const row = await ctx.prisma.exportJob.findFirst({
+        where: { id: input.jobId, projectId: input.projectId },
+        select: { status: true, fileUrl: true, error: true },
+      })
+      if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "ENTITY_NOT_FOUND:exportJob" })
+
+      let info: QueueJobInfo | null = null
+      if (getExportMode() === "queued" && row.status !== "DONE" && row.status !== "FAILED") {
+        info = await getQueueJobInfo(input.jobId).catch((err: unknown) => {
+          console.error("[exports] status lookup failed:", err)
+          return null
+        })
+      }
+      return toExportStatus(row, info)
     }),
 
   list: projectProcedure.query(async ({ ctx, input }) => {
