@@ -84,11 +84,18 @@ Same code, cloud env vars:
 2. **API** (Railway / Fly.io) — deploy `apps/api` with:
    `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
    `STORAGE_BUCKET=frame-assets`, `WEB_ORIGIN=<web URL>`, `NODE_ENV=production`.
-   Start command: `pnpm --filter @frame/api start`. Optional: `REDIS_URL` (export
-   queue), `ANTHROPIC_API_KEY` (AI breakdown), `RATE_LIMIT_*` — see the table above.
+   Start command: `pnpm --filter @frame/api start` (works without a `.env` file).
+   **Required in production:** `WEB_ORIGIN` (comma-separated list allowed) — the API
+   refuses to boot without it. **Behind a proxy** set `TRUST_PROXY_HOPS=1`
+   (Railway/Render) or `TRUST_PROXY=fly` (Fly.io); otherwise every client is
+   rate-limited under the proxy's IP. Optional: `REDIS_URL` (export queue),
+   `ANTHROPIC_API_KEY` (AI breakdown), `RATE_LIMIT_*`, `RATE_LIMIT_IP_MAX`
+   (pre-auth per-IP limit, default 1200/window), `AUTH_CACHE_TTL_MS` (token
+   verification cache, default 60000, 0 disables) — see the table above.
 3. **Web** (Vercel) — root `apps/web`, env:
    `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
-   `NEXT_PUBLIC_API_URL=<api URL>`.
+   `NEXT_PUBLIC_API_URL=<api URL>`. Leave `NEXT_PUBLIC_SHOW_DEMO_LOGIN` unset in
+   production (it shows the demo credentials on the login page; `true` locally).
 
 The `SERVICE_ROLE_KEY` only ever lives in the API (§2.11 of the technical doc).
 
@@ -119,8 +126,11 @@ against the same tRPC API. The PWA covers installable mobile use meanwhile.
 > days; any failure degrades to no badge.
 
 > The location map uses Leaflet + OpenStreetMap tiles (loaded client-side).
-> PWA icons live in `apps/web/public/icons`; regenerate the SW cache name
-> (`frame-shell-vN` in `public/sw.js`) when the shell changes.
+> PWA icons live in `apps/web/public/icons`; bump the SW cache name
+> (`frame-shell-vN` in `public/sw.js`) when the shell changes. The service
+> worker is registered only in production builds (it caches hashed
+> `/_next/static` chunks cache-first, which would serve stale code under
+> `next dev`).
 
 > Slate PNG rendering needs a Chrome/Chromium binary (`CHROME_PATH` env var,
 > falls back to the default install paths). It runs in a child process —
